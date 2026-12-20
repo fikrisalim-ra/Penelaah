@@ -3,8 +3,14 @@ import './style.css';
 import {
   STANDARD_START_FEN,
   detectInputType,
+  formatClockSeconds,
   importGameFromInput,
+  parsePgnText,
 } from './importers/gameImporter.js';
+import {
+  fetchRecentChessComGames,
+  getSavedChessComUsername,
+} from './importers/chessComUserApi.js';
 import { StockfishEngine } from './engine/stockfishEngine.js';
 import {
   formatScore,
@@ -14,8 +20,9 @@ import {
 import { BoardController } from './ui/boardController.js';
 import { EvalBarController } from './ui/evalBar.js';
 import { MoveListView } from './ui/moveListView.js';
+import { SoundManager } from './ui/soundManager.js';
 
-// Contoh cepat untuk modal PGN / FEN agar pengguna bisa langsung menguji fitur
+// Contoh cepat untuk modal PGN / FEN
 const SAMPLE_OPERA_PGN = `[Event "A Night at the Opera"]
 [Site "Paris FRA"]
 [Date "1858.11.02"]
@@ -23,6 +30,8 @@ const SAMPLE_OPERA_PGN = `[Event "A Night at the Opera"]
 [Black "Duke Karl / Count Isouard"]
 [WhiteElo "2600"]
 [BlackElo "1950"]
+[ECO "C41"]
+[Opening "Philidor Defense"]
 [Result "1-0"]
 
 1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6
@@ -38,8 +47,9 @@ const SAMPLE_TACTIC_FEN =
 const state = {
   source: 'Board',
   startFen: STANDARD_START_FEN,
-  moves: [], // Array verbose moves dari chess.js (game utama)
-  fens: [STANDARD_START_FEN], // fens[0] = posisi awal, fens[i] = setelah langkah ke-i
+  moves: [],
+  fens: [STANDARD_START_FEN],
+  clocks: null, // Array<{ w: number|null, b: number|null }> per ply
   currentPly: 0,
   meta: {
     white: { name: 'Putih', rating: '' },
@@ -49,18 +59,18 @@ const state = {
     event: '',
     date: '',
     timeControl: '',
+    eco: '',
     opening: '',
   },
-  // Mode eksplorasi (ketika user menggerakkan bidak keluar dari game utama)
   exploreChess: null,
   exploreLastMove: null,
 
-  // Engine & Review
   liveEnabled: true,
   reviewing: false,
   reviewCancelled: false,
   reviewData: null,
   orientation: 'white',
+  activeTab: 'notation',
 };
 
 // ==========================================
@@ -73,6 +83,7 @@ const els = {
   btnClearInput: document.getElementById('btn-clear-input'),
   btnImport: document.getElementById('btn-import'),
   btnOpenModal: document.getElementById('btn-open-modal'),
+  btnOpenUsername: document.getElementById('btn-open-username'),
 
   engineStatusPill: document.getElementById('engine-status-pill'),
   engineStatusText: document.getElementById('engine-status-text'),
@@ -84,6 +95,7 @@ const els = {
   btnPrev: document.getElementById('btn-prev'),
   btnNext: document.getElementById('btn-next'),
   btnLast: document.getElementById('btn-last'),
+  btnSound: document.getElementById('btn-sound'),
   btnFlip: document.getElementById('btn-flip'),
   btnCopyFen: document.getElementById('btn-copy-fen'),
   btnCopyPgn: document.getElementById('btn-copy-pgn'),
@@ -92,23 +104,19 @@ const els = {
   exploreBanner: document.getElementById('explore-banner'),
   btnExitExplore: document.getElementById('btn-exit-explore'),
 
-  gameMetaBar: document.getElementById('game-meta-bar'),
-  metaSource: document.getElementById('meta-source'),
-  metaEvent: document.getElementById('meta-event'),
-  metaResult: document.getElementById('meta-result'),
-  metaSub: document.getElementById('meta-sub'),
-
   playerTopDot: document.getElementById('player-top-dot'),
   playerTopName: document.getElementById('player-top-name'),
   playerTopRating: document.getElementById('player-top-rating'),
   playerTopAccuracy: document.getElementById('player-top-accuracy'),
   playerTopResult: document.getElementById('player-top-result'),
+  playerTopClock: document.getElementById('player-top-clock'),
 
   playerBottomDot: document.getElementById('player-bottom-dot'),
   playerBottomName: document.getElementById('player-bottom-name'),
   playerBottomRating: document.getElementById('player-bottom-rating'),
   playerBottomAccuracy: document.getElementById('player-bottom-accuracy'),
   playerBottomResult: document.getElementById('player-bottom-result'),
+  playerBottomClock: document.getElementById('player-bottom-clock'),
 
   reviewDepthSelect: document.getElementById('review-depth-select'),
   btnFullReview: document.getElementById('btn-full-review'),
@@ -118,6 +126,11 @@ const els = {
   reviewProgressPct: document.getElementById('review-progress-pct'),
   reviewProgressBar: document.getElementById('review-progress-bar'),
 
+  tabBtnNotation: document.getElementById('tab-btn-notation'),
+  tabBtnSummary: document.getElementById('tab-btn-summary'),
+  tabPanelNotation: document.getElementById('tab-panel-notation'),
+  tabPanelSummary: document.getElementById('tab-panel-summary'),
+
   pgnModal: document.getElementById('pgn-modal'),
   modalTextarea: document.getElementById('modal-textarea'),
   btnCloseModal: document.getElementById('btn-close-modal'),
@@ -125,6 +138,14 @@ const els = {
   btnSubmitModal: document.getElementById('btn-submit-modal'),
   btnSampleOpera: document.getElementById('btn-sample-opera'),
   btnSampleFen: document.getElementById('btn-sample-fen'),
+
+  usernameModal: document.getElementById('username-modal'),
+  usernameForm: document.getElementById('username-form'),
+  usernameInput: document.getElementById('username-input'),
+  btnCloseUsername: document.getElementById('btn-close-username'),
+  btnSearchUsername: document.getElementById('btn-search-username'),
+  usernameStatus: document.getElementById('username-status'),
+  usernameGamesList: document.getElementById('username-games-list'),
 
   toastContainer: document.getElementById('toast-container'),
 };
@@ -134,8 +155,9 @@ const els = {
 // ==========================================
 const engine = new StockfishEngine();
 const evalBar = new EvalBarController();
+const sound = new SoundManager();
 const moveListView = new MoveListView({
-  onSelectPly: (ply) => goToPly(ply),
+  onSelectPly: (ply) => goToPly(ply, { playSound: true }),
 });
 const board = new BoardController(document.getElementById('chessboard'), {
   onUserMove: handleBoardUserMove,
@@ -153,13 +175,11 @@ function showToast(message, type = 'info') {
     toast.style.opacity = '0';
     toast.style.transition = 'opacity 0.25s';
     setTimeout(() => toast.remove(), 260);
-  }, 3400);
+  }, 3200);
 }
 
 function getCurrentChess() {
-  if (state.exploreChess) {
-    return state.exploreChess;
-  }
+  if (state.exploreChess) return state.exploreChess;
   return new Chess(state.fens[state.currentPly] || state.startFen);
 }
 
@@ -177,9 +197,59 @@ function rebuildFens() {
   state.fens = fens;
 }
 
+function updateSoundButton() {
+  const muted = sound.isMuted();
+  els.btnSound.textContent = muted ? '🔇' : '🔊';
+  els.btnSound.classList.toggle('is-muted', muted);
+  els.btnSound.title = muted
+    ? 'Suara dimatikan (klik untuk menyalakan)'
+    : 'Suara aktif (klik untuk membisukan)';
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName;
+  const isNotation = tabName === 'notation';
+  els.tabBtnNotation.classList.toggle('active', isNotation);
+  els.tabBtnNotation.setAttribute('aria-selected', String(isNotation));
+  els.tabPanelNotation.classList.toggle('active', isNotation);
+
+  els.tabBtnSummary.classList.toggle('active', !isNotation);
+  els.tabBtnSummary.setAttribute('aria-selected', String(!isNotation));
+  els.tabPanelSummary.classList.toggle('active', !isNotation);
+
+  if (isNotation) {
+    moveListView.setActivePly(state.currentPly);
+  }
+}
+
 // ==========================================
 // UI Rendering
 // ==========================================
+function renderClocks(currentTurn) {
+  const isWhiteBottom = state.orientation === 'white';
+  const bottomColor = isWhiteBottom ? 'w' : 'b';
+  const topColor = isWhiteBottom ? 'b' : 'w';
+
+  const clockSnapshot =
+    !state.exploreChess && state.clocks ? state.clocks[state.currentPly] : null;
+
+  const applyClock = (el, color) => {
+    const sec = clockSnapshot ? clockSnapshot[color] : null;
+    if (sec == null) {
+      el.classList.add('hidden');
+      el.classList.remove('clock-active', 'clock-low');
+      return;
+    }
+    el.textContent = formatClockSeconds(sec);
+    el.classList.remove('hidden');
+    el.classList.toggle('clock-active', currentTurn === color);
+    el.classList.toggle('clock-low', sec <= 30);
+  };
+
+  applyClock(els.playerBottomClock, bottomColor);
+  applyClock(els.playerTopClock, topColor);
+}
+
 function renderPlayerBars() {
   const isWhiteBottom = state.orientation === 'white';
   const bottomPlayer = isWhiteBottom ? state.meta.white : state.meta.black;
@@ -197,7 +267,6 @@ function renderPlayerBars() {
   els.playerTopName.textContent = topPlayer.name || (topColor === 'w' ? 'Putih' : 'Hitam');
   els.playerTopRating.textContent = topPlayer.rating ? `(${topPlayer.rating})` : '';
 
-  // Result tag
   const applyResultTag = (el, color) => {
     const res = state.meta.result;
     if (!res || res === '*') {
@@ -209,7 +278,7 @@ function renderPlayerBars() {
       el.textContent = '½';
       el.classList.add('draw');
     } else if ((res === '1-0' && color === 'w') || (res === '0-1' && color === 'b')) {
-      el.textContent = '1 · Menang';
+      el.textContent = '1';
       el.classList.add('winner');
     } else {
       el.textContent = '0';
@@ -219,7 +288,6 @@ function renderPlayerBars() {
   applyResultTag(els.playerBottomResult, bottomColor);
   applyResultTag(els.playerTopResult, topColor);
 
-  // Accuracy pill di player bar jika Full Review tersedia
   const applyAcc = (el, color) => {
     if (!state.reviewData) {
       el.classList.add('hidden');
@@ -235,30 +303,8 @@ function renderPlayerBars() {
 
   applyAcc(els.playerBottomAccuracy, bottomColor);
   applyAcc(els.playerTopAccuracy, topColor);
-}
 
-function renderGameMeta() {
-  const hasMeta =
-    state.source !== 'Board' &&
-    (state.meta.event || state.meta.opening || state.meta.result !== '*');
-
-  if (!hasMeta) {
-    els.gameMetaBar.classList.add('hidden');
-    return;
-  }
-
-  els.gameMetaBar.classList.remove('hidden');
-  els.metaSource.textContent = state.source;
-  els.metaEvent.textContent = state.meta.event || 'Pertandingan';
-  els.metaResult.textContent = state.meta.result || '*';
-
-  const subParts = [
-    state.meta.opening,
-    state.meta.timeControl ? `⏱ ${state.meta.timeControl}` : '',
-    state.meta.date,
-    state.meta.resultMessage,
-  ].filter(Boolean);
-  els.metaSub.textContent = subParts.join(' · ');
+  renderClocks(getCurrentChess().turn());
 }
 
 function updateNavButtons() {
@@ -291,9 +337,9 @@ function renderCurrentPosition() {
     moveListView.setActivePly(state.currentPly);
   }
 
+  renderClocks(chess.turn());
   updateNavButtons();
 
-  // Jika ada data review dan tidak sedang eksplorasi, langsung tampilkan eval awal biar responsif
   if (!state.exploreChess && state.reviewData?.evals?.[state.currentPly]) {
     evalBar.update(state.reviewData.evals[state.currentPly].score);
   }
@@ -302,15 +348,14 @@ function renderCurrentPosition() {
 }
 
 function renderPvLines(fen, depth, lines) {
-  els.engineDepthBadge.textContent = `Depth ${depth}`;
+  els.engineDepthBadge.textContent = `D${depth}`;
 
   if (!lines || lines.length === 0) {
-    els.pvLines.innerHTML = '<div class="pv-empty">Tidak ada langkah legal (akhir permainan).</div>';
+    els.pvLines.innerHTML = '<div class="pv-empty">Akhir permainan (tidak ada langkah legal).</div>';
     board.setBestMoveArrow(null);
     return;
   }
 
-  // Update eval bar & panah langkah terbaik (#1)
   const topLine = lines[0];
   evalBar.update(topLine.score);
   board.setBestMoveArrow(topLine.pv?.[0] || null);
@@ -330,7 +375,7 @@ function renderPvLines(fen, depth, lines) {
     scoreEl.className = `pv-score ${isPos ? 'pos' : 'neg'}`;
     scoreEl.textContent = scoreText;
 
-    const { text: sanLine } = uciLineToSan(fen, line.pv, 8);
+    const { text: sanLine } = uciLineToSan(fen, line.pv, 7);
     const movesEl = document.createElement('span');
     movesEl.className = 'pv-moves';
     movesEl.textContent = sanLine || line.pv.slice(0, 6).join(' ');
@@ -370,7 +415,8 @@ function triggerLiveAnalysis() {
     engine.stop();
     board.clearArrows();
     els.engineDepthBadge.textContent = 'Jeda';
-    els.pvLines.innerHTML = '<div class="pv-empty">Analisis live dimatikan. Aktifkan sakelar di atas untuk melihat rekomendasi Stockfish.</div>';
+    els.pvLines.innerHTML =
+      '<div class="pv-empty">Analisis live dimatikan.</div>';
     return;
   }
 
@@ -399,12 +445,11 @@ function triggerLiveAnalysis() {
     return;
   }
 
-  els.engineDepthBadge.textContent = 'Menghitung...';
+  els.engineDepthBadge.textContent = '...';
   engine.analyzeLive(fen, {
     depth: 20,
     multiPv: 3,
     onUpdate: ({ depth, lines }) => {
-      // Pastikan posisi papan belum berubah saat hasil masuk
       if (getCurrentFen() !== fen || state.reviewing) return;
       renderPvLines(fen, depth, lines);
     },
@@ -414,16 +459,25 @@ function triggerLiveAnalysis() {
 // ==========================================
 // Board & Navigation Actions
 // ==========================================
-function goToPly(ply) {
+function goToPly(ply, { playSound = false } = {}) {
   const clamped = Math.max(0, Math.min(state.moves.length, ply));
+  const changed = clamped !== state.currentPly || Boolean(state.exploreChess);
+
   state.exploreChess = null;
   state.exploreLastMove = null;
   state.currentPly = clamped;
   renderCurrentPosition();
+
+  if (playSound && changed && clamped > 0) {
+    const mv = state.moves[clamped - 1];
+    const isGameOver = getCurrentChess().isGameOver();
+    sound.playForMove(mv, isGameOver);
+  } else if (playSound && changed && clamped === 0) {
+    sound.playMove();
+  }
 }
 
 function handleBoardUserMove(from, to, promotion) {
-  // Jika belum ada langkah di game (papan bebas / FEN), tambahkan langsung ke daftar langkah utama
   if (!state.exploreChess && state.currentPly === state.moves.length) {
     const chess = new Chess(state.fens[state.currentPly]);
     const mv = chess.move({ from, to, promotion: promotion || undefined });
@@ -432,11 +486,11 @@ function handleBoardUserMove(from, to, promotion) {
       return;
     }
 
-    // Jika sedang membuka game hasil impor yang punya review, masuk mode eksplorasi agar tidak merusak review
     if (state.source !== 'Board' && state.source !== 'FEN') {
       state.exploreChess = chess;
       state.exploreLastMove = [mv.from, mv.to];
       renderCurrentPosition();
+      sound.playForMove(mv, chess.isGameOver());
       return;
     }
 
@@ -448,10 +502,10 @@ function handleBoardUserMove(from, to, promotion) {
     moveListView.renderMoves(state.moves, state.currentPly, null);
     renderPlayerBars();
     renderCurrentPosition();
+    sound.playForMove(mv, chess.isGameOver());
     return;
   }
 
-  // Jika user menggerakkan bidak sesuai langkah berikutnya pada game utama, cukup maju 1 ply
   if (!state.exploreChess && state.currentPly < state.moves.length) {
     const nextMain = state.moves[state.currentPly];
     if (
@@ -459,12 +513,11 @@ function handleBoardUserMove(from, to, promotion) {
       nextMain.to === to &&
       (nextMain.promotion || undefined) === (promotion || undefined)
     ) {
-      goToPly(state.currentPly + 1);
+      goToPly(state.currentPly + 1, { playSound: true });
       return;
     }
   }
 
-  // Selain itu, masuk Mode Eksplorasi (mencoba variasi alternatif)
   const baseChess = new Chess(getCurrentFen());
   const mv = baseChess.move({ from, to, promotion: promotion || undefined });
   if (!mv) {
@@ -475,27 +528,34 @@ function handleBoardUserMove(from, to, promotion) {
   state.exploreChess = baseChess;
   state.exploreLastMove = [mv.from, mv.to];
   renderCurrentPosition();
+  sound.playForMove(mv, baseChess.isGameOver());
 }
 
-function loadParsedGame(gameData) {
-  if (state.reviewing) {
-    cancelFullReview();
-  }
+function loadParsedGame(gameData, { orientation } = {}) {
+  if (state.reviewing) cancelFullReview();
 
   state.source = gameData.source;
   state.startFen = gameData.startFen;
   state.moves = gameData.moves || [];
+  state.clocks = gameData.clocks || null;
   state.meta = gameData.meta;
   state.exploreChess = null;
   state.exploreLastMove = null;
   state.reviewData = null;
   state.currentPly = 0;
 
+  if (orientation === 'white' || orientation === 'black') {
+    state.orientation = orientation;
+    board.setOrientation(orientation);
+    evalBar.setOrientation(orientation);
+  }
+
   rebuildFens();
 
   moveListView.renderReviewSummary(null, 0);
+  moveListView.renderGameMetadata(state.source, state.meta, state.moves.length);
   moveListView.renderMoves(state.moves, state.currentPly, null);
-  renderGameMeta();
+  switchTab('notation');
   renderPlayerBars();
   renderCurrentPosition();
 
@@ -510,6 +570,7 @@ function resetBoard() {
   state.startFen = STANDARD_START_FEN;
   state.moves = [];
   state.fens = [STANDARD_START_FEN];
+  state.clocks = null;
   state.currentPly = 0;
   state.exploreChess = null;
   state.exploreLastMove = null;
@@ -522,12 +583,13 @@ function resetBoard() {
     event: '',
     date: '',
     timeControl: '',
+    eco: '',
     opening: '',
   };
 
   moveListView.renderReviewSummary(null, 0);
+  moveListView.renderGameMetadata('Board', state.meta, 0);
   moveListView.renderMoves([], 0, null);
-  renderGameMeta();
   renderPlayerBars();
   evalBar.update({ type: 'cp', value: 0 });
   renderCurrentPosition();
@@ -555,7 +617,7 @@ async function startFullReview() {
   els.reviewProgressWrap.classList.remove('hidden');
   els.reviewProgressBar.style.width = '0%';
   els.reviewProgressPct.textContent = '0%';
-  els.reviewProgressLabel.textContent = `Menyiapkan analisis Depth ${depth}...`;
+  els.reviewProgressLabel.textContent = `Menyiapkan Depth ${depth}...`;
 
   try {
     const result = await runFullGameReview({
@@ -567,7 +629,7 @@ async function startFullReview() {
       onProgress: ({ current, total, percent }) => {
         els.reviewProgressBar.style.width = `${percent}%`;
         els.reviewProgressPct.textContent = `${percent}%`;
-        els.reviewProgressLabel.textContent = `Menganalisis posisi ${current} / ${total} (Depth ${depth})...`;
+        els.reviewProgressLabel.textContent = `Menganalisis posisi ${current} / ${total} (D${depth})...`;
       },
     });
 
@@ -577,7 +639,7 @@ async function startFullReview() {
       moveListView.renderMoves(state.moves, state.currentPly, result);
       renderPlayerBars();
       showToast(
-        `Analisis Penuh selesai! Akurasi Putih ${result.summary.whiteAccuracy}% · Hitam ${result.summary.blackAccuracy}%`,
+        `Analisis selesai! Putih ${result.summary.whiteAccuracy}% · Hitam ${result.summary.blackAccuracy}%`,
         'success'
       );
     } else {
@@ -605,7 +667,7 @@ function cancelFullReview() {
 }
 
 // ==========================================
-// Import Handlers & Modal
+// Import Handlers & Modals
 // ==========================================
 function updateInputTypeBadge() {
   const val = els.importInput.value;
@@ -642,13 +704,95 @@ async function handleImportSubmit(rawText) {
   }
 }
 
-function openModal() {
+function openPgnModal() {
   els.pgnModal.classList.remove('hidden');
   els.modalTextarea.focus();
 }
 
-function closeModal() {
+function closePgnModal() {
   els.pgnModal.classList.add('hidden');
+}
+
+// Quick Import via Username Chess.com
+function openUsernameModal() {
+  els.usernameModal.classList.remove('hidden');
+  const saved = getSavedChessComUsername();
+  if (saved && !els.usernameInput.value.trim()) {
+    els.usernameInput.value = saved;
+  }
+  els.usernameInput.focus();
+  els.usernameInput.select();
+}
+
+function closeUsernameModal() {
+  els.usernameModal.classList.add('hidden');
+}
+
+function renderUsernameGames(username, games) {
+  els.usernameGamesList.innerHTML = '';
+  const fragment = document.createDocumentFragment();
+
+  games.forEach((g) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'user-game-item';
+
+    const colorDot = g.userColor === 'white' ? 'dot-white' : 'dot-black';
+    const outcomeCls = `outcome-${g.outcome}`;
+
+    item.innerHTML = `
+      <div class="ug-main">
+        <span class="player-color-dot ${colorDot}" title="Kamu main sebagai ${g.userColor === 'white' ? 'Putih' : 'Hitam'}"></span>
+        <span class="ug-opp">vs <strong>${g.opponentName}</strong>${g.opponentRating ? ` <span class="mono ug-elo">(${g.opponentRating})</span>` : ''}</span>
+      </div>
+      <div class="ug-meta">
+        <span class="ug-time">${g.timeLabel}</span>
+        <span class="ug-date">${g.dateLabel}</span>
+        <span class="ug-outcome ${outcomeCls}">${g.outcomeLabel}</span>
+      </div>
+    `;
+
+    item.addEventListener('click', () => {
+      try {
+        const parsed = parsePgnText(g.pgn, 'Chess.com', '');
+        closeUsernameModal();
+        loadParsedGame(parsed, { orientation: g.userColor });
+      } catch (err) {
+        showToast(`Gagal memuat PGN game: ${err.message}`, 'error');
+      }
+    });
+
+    fragment.appendChild(item);
+  });
+
+  els.usernameGamesList.appendChild(fragment);
+  els.usernameStatus.textContent = `Menampilkan ${games.length} game terakhir milik ${username}. Klik salah satu untuk langsung dianalisis.`;
+}
+
+async function handleUsernameSearch(e) {
+  e.preventDefault();
+  const username = els.usernameInput.value.trim();
+  if (!username) {
+    showToast('Masukkan username Chess.com terlebih dahulu.', 'error');
+    return;
+  }
+
+  els.btnSearchUsername.disabled = true;
+  els.btnSearchUsername.textContent = 'Mencari...';
+  els.usernameStatus.textContent = `Mengambil daftar pertandingan terbaru ${username} dari Chess.com...`;
+  els.usernameGamesList.innerHTML = '';
+
+  try {
+    const { username: cleanUser, games } = await fetchRecentChessComGames(username, 15);
+    renderUsernameGames(cleanUser, games);
+  } catch (err) {
+    console.error('[Penelaah] Username fetch error:', err);
+    els.usernameStatus.textContent = err.message || 'Gagal mengambil data dari Chess.com.';
+    showToast(err.message || 'Gagal mengambil game username.', 'error');
+  } finally {
+    els.btnSearchUsername.disabled = false;
+    els.btnSearchUsername.textContent = 'Cari';
+  }
 }
 
 // ==========================================
@@ -667,12 +811,16 @@ function bindEvents() {
     handleImportSubmit(els.importInput.value);
   });
 
+  // Tabs (Notasi vs Ringkasan)
+  els.tabBtnNotation.addEventListener('click', () => switchTab('notation'));
+  els.tabBtnSummary.addEventListener('click', () => switchTab('summary'));
+
   // Modal PGN/FEN
-  els.btnOpenModal.addEventListener('click', openModal);
-  els.btnCloseModal.addEventListener('click', closeModal);
-  els.btnCancelModal.addEventListener('click', closeModal);
+  els.btnOpenModal.addEventListener('click', openPgnModal);
+  els.btnCloseModal.addEventListener('click', closePgnModal);
+  els.btnCancelModal.addEventListener('click', closePgnModal);
   els.pgnModal.addEventListener('click', (e) => {
-    if (e.target === els.pgnModal) closeModal();
+    if (e.target === els.pgnModal) closePgnModal();
   });
   els.btnSampleOpera.addEventListener('click', () => {
     els.modalTextarea.value = SAMPLE_OPERA_PGN;
@@ -686,21 +834,32 @@ function bindEvents() {
       showToast('Tempel PGN atau FEN terlebih dahulu.', 'error');
       return;
     }
-    closeModal();
+    closePgnModal();
     await handleImportSubmit(val);
   });
 
-  // Board Controls
-  els.btnFirst.addEventListener('click', () => goToPly(0));
-  els.btnPrev.addEventListener('click', () => {
-    if (state.exploreChess) {
-      goToPly(state.currentPly);
-    } else {
-      goToPly(state.currentPly - 1);
-    }
+  // Modal Username Chess.com
+  els.btnOpenUsername.addEventListener('click', openUsernameModal);
+  els.btnCloseUsername.addEventListener('click', closeUsernameModal);
+  els.usernameModal.addEventListener('click', (e) => {
+    if (e.target === els.usernameModal) closeUsernameModal();
   });
-  els.btnNext.addEventListener('click', () => goToPly(state.currentPly + 1));
-  els.btnLast.addEventListener('click', () => goToPly(state.moves.length));
+  els.usernameForm.addEventListener('submit', handleUsernameSearch);
+
+  // Board Controls
+  els.btnFirst.addEventListener('click', () => goToPly(0, { playSound: true }));
+  els.btnPrev.addEventListener('click', () => {
+    if (state.exploreChess) goToPly(state.currentPly, { playSound: true });
+    else goToPly(state.currentPly - 1, { playSound: true });
+  });
+  els.btnNext.addEventListener('click', () => goToPly(state.currentPly + 1, { playSound: true }));
+  els.btnLast.addEventListener('click', () => goToPly(state.moves.length, { playSound: true }));
+
+  els.btnSound.addEventListener('click', () => {
+    const muted = sound.toggleMute();
+    updateSoundButton();
+    if (!muted) sound.playMove();
+  });
 
   els.btnFlip.addEventListener('click', () => {
     state.orientation = board.flip();
@@ -714,9 +873,9 @@ function bindEvents() {
   els.btnCopyFen.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(getCurrentFen());
-      showToast('FEN posisi saat ini disalin ke clipboard.', 'success');
+      showToast('FEN posisi saat ini disalin.', 'success');
     } catch {
-      showToast('Gagal menyalin FEN ke clipboard.', 'error');
+      showToast('Gagal menyalin FEN.', 'error');
     }
   });
 
@@ -732,9 +891,9 @@ function bindEvents() {
     }
     try {
       await navigator.clipboard.writeText(pgn);
-      showToast('Notasi PGN disalin ke clipboard.', 'success');
+      showToast('Notasi PGN disalin.', 'success');
     } catch {
-      showToast('Gagal menyalin PGN ke clipboard.', 'error');
+      showToast('Gagal menyalin PGN.', 'error');
     }
   });
 
@@ -747,11 +906,17 @@ function bindEvents() {
   els.btnFullReview.addEventListener('click', startFullReview);
   els.btnCancelReview.addEventListener('click', cancelFullReview);
 
-  // Keyboard Navigation (Arrow Left/Right/Up/Down, Home/End, F for Flip, Escape modal)
+  // Keyboard Navigation (dengan e.preventDefault() penuh agar halaman tidak ikut ter-scroll)
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !els.pgnModal.classList.contains('hidden')) {
-      closeModal();
-      return;
+    if (e.key === 'Escape') {
+      if (!els.pgnModal.classList.contains('hidden')) {
+        closePgnModal();
+        return;
+      }
+      if (!els.usernameModal.classList.contains('hidden')) {
+        closeUsernameModal();
+        return;
+      }
     }
 
     const activeTag = document.activeElement?.tagName;
@@ -763,22 +928,22 @@ function bindEvents() {
     switch (e.key) {
       case 'ArrowLeft':
         e.preventDefault();
-        if (state.exploreChess) goToPly(state.currentPly);
-        else goToPly(state.currentPly - 1);
+        if (state.exploreChess) goToPly(state.currentPly, { playSound: true });
+        else goToPly(state.currentPly - 1, { playSound: true });
         break;
       case 'ArrowRight':
         e.preventDefault();
-        if (!state.exploreChess) goToPly(state.currentPly + 1);
+        if (!state.exploreChess) goToPly(state.currentPly + 1, { playSound: true });
         break;
       case 'ArrowUp':
       case 'Home':
         e.preventDefault();
-        goToPly(0);
+        goToPly(0, { playSound: true });
         break;
       case 'ArrowDown':
       case 'End':
         e.preventDefault();
-        goToPly(state.moves.length);
+        goToPly(state.moves.length, { playSound: true });
         break;
       case 'f':
       case 'F':
@@ -798,7 +963,9 @@ function bindEvents() {
 // ==========================================
 async function boot() {
   bindEvents();
+  updateSoundButton();
   updateInputTypeBadge();
+  moveListView.renderGameMetadata('Board', state.meta, 0);
   renderPlayerBars();
   renderCurrentPosition();
 

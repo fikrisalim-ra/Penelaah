@@ -1,8 +1,148 @@
 import { Chess } from 'chess.js';
-import { parseChessComPayload } from './chessComDecoder.js';
+import { cleanEcoUrlToOpening, parseChessComPayload } from './chessComDecoder.js';
 
 const CHESSCOM_PROXY_BASE = 'https://penelaah.fikrisalim-ra.workers.dev/';
 const STANDARD_START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+/**
+ * Kamus pembukaan populer fallback untuk PGN manual yang tidak menyertakan header [ECO]/[Opening].
+ */
+const COMMON_OPENINGS = [
+  ['e4 e5 Nf3 Nc6 Bb5', 'C60', 'Ruy Lopez'],
+  ['e4 e5 Nf3 Nc6 Bc4 Bc5', 'C50', 'Italian Game: Giuoco Piano'],
+  ['e4 e5 Nf3 Nc6 Bc4 Nf6', 'C55', 'Italian Game: Two Knights Defense'],
+  ['e4 e5 Nf3 Nc6 Bc4', 'C50', 'Italian Game'],
+  ['e4 e5 Nf3 Nc6 d4', 'C44', 'Scotch Game'],
+  ['e4 e5 Nf3 Nf6', 'C42', "Petrov's Defense"],
+  ['e4 e5 Nf3 d6', 'C41', 'Philidor Defense'],
+  ['e4 e5 f4', 'C30', "King's Gambit"],
+  ['e4 e5 Nc3', 'C25', 'Vienna Game'],
+  ['e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6', 'B90', 'Sicilian Defense: Najdorf'],
+  ['e4 c5 Nf3 Nc6 d4', 'B32', 'Sicilian Defense: Open'],
+  ['e4 c5', 'B20', 'Sicilian Defense'],
+  ['e4 e6', 'C00', 'French Defense'],
+  ['e4 c6', 'B10', 'Caro-Kann Defense'],
+  ['e4 d5', 'B01', 'Scandinavian Defense'],
+  ['e4 Nf6', 'B02', "Alekhine's Defense"],
+  ['e4 d6 d4 Nf6', 'B07', 'Pirc Defense'],
+  ['d4 d5 c4 e6', 'D30', "Queen's Gambit Declined"],
+  ['d4 d5 c4 dxc4', 'D20', "Queen's Gambit Accepted"],
+  ['d4 d5 c4 c6', 'D10', 'Slav Defense'],
+  ['d4 d5 c4', 'D06', "Queen's Gambit"],
+  ['d4 d5 Bf4', 'D00', 'London System'],
+  ['d4 Nf6 c4 g6 Nc3 Bg7', 'E60', "King's Indian Defense"],
+  ['d4 Nf6 c4 e6 Nc3 Bb4', 'E20', 'Nimzo-Indian Defense'],
+  ['d4 Nf6 Bf4', 'A45', 'London System'],
+  ['c4', 'A10', 'English Opening'],
+  ['Nf3', 'A04', 'Réti Opening'],
+];
+
+/**
+ * Deteksi pembukaan fallback dari daftar langkah SAN jika header ECO/Opening kosong.
+ */
+function detectOpeningFromMoves(moves) {
+  if (!Array.isArray(moves) || moves.length === 0) return { eco: '', opening: '' };
+  const sanSeq = moves
+    .slice(0, 12)
+    .map((m) => m.san)
+    .join(' ');
+  for (const [prefix, eco, name] of COMMON_OPENINGS) {
+    if (sanSeq === prefix || sanSeq.startsWith(`${prefix} `)) {
+      return { eco, opening: name };
+    }
+  }
+  return { eco: '', opening: '' };
+}
+
+/**
+ * Parse format `[%clk H:MM:SS.s]` dari komentar PGN (Chess.com PubAPI & Lichess)
+ * menjadi array snapshot clock per ply: `clocks[0] = awal`, `clocks[ply] = { w, b }` (detik).
+ */
+export function parsePgnClocks(pgnText, moves, timeControlHeader = '') {
+  if (!pgnText || !Array.isArray(moves) || moves.length === 0) return null;
+
+  const clkRegex = /\[%clk\s+(\d+):(\d{2}):(\d{2}(?:\.\d+)?)\]/g;
+  const clkSeconds = [];
+  let match;
+  while ((match = clkRegex.exec(pgnText)) !== null) {
+    const hours = Number(match[1]);
+    const mins = Number(match[2]);
+    const secs = Number(match[3]);
+    clkSeconds.push(hours * 3600 + mins * 60 + secs);
+  }
+
+  if (clkSeconds.length === 0) return null;
+
+  let initialSec = null;
+  if (timeControlHeader && !String(timeControlHeader).includes('/')) {
+    const parsedBase = Number(String(timeControlHeader).split('+')[0]);
+    if (!Number.isNaN(parsedBase) && parsedBase > 0) {
+      initialSec = parsedBase;
+    }
+  }
+
+  const startW = initialSec ?? clkSeconds[0] ?? null;
+  const startB = initialSec ?? clkSeconds[1] ?? startW;
+
+  const clocks = [{ w: startW, b: startB }];
+  let curW = startW;
+  let curB = startB;
+
+  for (let i = 0; i < moves.length; i++) {
+    const val = clkSeconds[i];
+    if (val != null) {
+      if (moves[i].color === 'w') curW = val;
+      else curB = val;
+    }
+    clocks.push({ w: curW, b: curB });
+  }
+
+  return clocks;
+}
+
+/**
+ * Format detik sisa waktu menjadi `M:SS` (atau `0:SS.d` bila < 20 detik, dan `H:MM:SS` bila >= 1 jam).
+ */
+export function formatClockSeconds(seconds) {
+  if (seconds == null || Number.isNaN(seconds) || seconds < 0) return '';
+  const totalSec = Math.max(0, seconds);
+
+  if (totalSec >= 3600) {
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = Math.floor(totalSec % 60);
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  const m = Math.floor(totalSec / 60);
+  const s = Math.floor(totalSec % 60);
+  if (totalSec < 20 && totalSec % 1 !== 0) {
+    const tenths = Math.floor((totalSec % 1) * 10);
+    return `${m}:${String(s).padStart(2, '0')}.${tenths}`;
+  }
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/**
+ * Format label ECO + nama pembukaan secara ringkas, misal `B01 · Scandinavian Defense`.
+ */
+export function formatEcoOpening(eco, opening) {
+  const cleanEco = (eco || '').trim();
+  const cleanOpening = (opening || '').trim();
+  if (cleanEco && cleanOpening) return `${cleanEco} · ${cleanOpening}`;
+  return cleanOpening || cleanEco || '';
+}
+
+function formatTimeControlLabel(tc) {
+  if (!tc) return '';
+  const str = String(tc);
+  if (str.includes('/')) return `Daily (${str})`;
+  const [baseStr, incStr] = str.split('+');
+  const baseSec = Number(baseStr);
+  if (Number.isNaN(baseSec)) return str;
+  const mins = baseSec >= 60 ? `${Math.floor(baseSec / 60)}m` : `${baseSec}s`;
+  return incStr && Number(incStr) > 0 ? `${mins}+${incStr}` : mins;
+}
 
 /**
  * Deteksi otomatis jenis input dari user.
@@ -14,9 +154,6 @@ export function detectInputType(rawInput) {
   if (!input) return { type: 'empty' };
 
   // 1. Link Chess.com (live, daily, analysis, mobile, dll.)
-  // Contoh: https://www.chess.com/game/live/190128333064
-  //         https://www.chess.com/live/game/190128333064
-  //         https://www.chess.com/analysis/game/live/190128333064
   const chessComMatch = input.match(
     /(?:https?:\/\/)?(?:www\.|m\.)?chess\.com\/(?:analysis\/)?(?:game\/(?:live|daily)\/|live\/game\/|daily\/game\/)(\d+)/i
   );
@@ -25,10 +162,6 @@ export function detectInputType(rawInput) {
   }
 
   // 2. Link Lichess
-  // Contoh: https://lichess.org/q7ZvsdUF
-  //         https://lichess.org/q7ZvsdUF/black
-  //         https://lichess.org/q7ZvsdUF1234 (12-char player link -> ambil 8 char pertama)
-  //         https://lichess.org/game/export/q7ZvsdUF
   const lichessMatch = input.match(
     /(?:https?:\/\/)?(?:www\.)?lichess\.org\/(?:game\/export\/)?([a-zA-Z0-9]{8})(?:[a-zA-Z0-9]{4})?(?:\/(?:white|black))?(?:[?#].*)?$/i
   );
@@ -39,7 +172,12 @@ export function detectInputType(rawInput) {
   // 3. Cek apakah FEN valid (single line, 7 buah '/' pada bagian papan)
   const firstLine = input.split(/\r?\n/)[0].trim();
   const isSingleLine = !input.includes('\n');
-  if (isSingleLine && /^([pnbrqkPNBRQK1-8]+\/){7}[pnbrqkPNBRQK1-8]+(\s+[wb]\s+[KQkq-]+\s+[a-h36-](?:\s+\d+\s+\d+)?)?$/.test(firstLine)) {
+  if (
+    isSingleLine &&
+    /^([pnbrqkPNBRQK1-8]+\/){7}[pnbrqkPNBRQK1-8]+(\s+[wb]\s+[KQkq-]+\s+[a-h36-](?:\s+\d+\s+\d+)?)?$/.test(
+      firstLine
+    )
+  ) {
     return { type: 'fen', value: firstLine };
   }
 
@@ -75,15 +213,21 @@ async function importFromChessCom(gameId) {
     throw new Error(`Chess.com proxy error: ${data.error}`);
   }
 
-  return parseChessComPayload(data, gameId);
+  const parsed = parseChessComPayload(data, gameId);
+  if (!parsed.meta.eco && !parsed.meta.opening) {
+    const fallback = detectOpeningFromMoves(parsed.moves);
+    parsed.meta.eco = fallback.eco;
+    parsed.meta.opening = fallback.opening;
+  }
+  return parsed;
 }
 
 /**
- * Impor PGN dari API publik Lichess.
+ * Impor PGN dari API publik Lichess (termasuk clock & opening).
  * @param {string} gameId
  */
 async function importFromLichess(gameId) {
-  const url = `https://lichess.org/game/export/${encodeURIComponent(gameId)}?clocks=false&evals=false&opening=true`;
+  const url = `https://lichess.org/game/export/${encodeURIComponent(gameId)}?clocks=true&evals=false&opening=true`;
   let response;
 
   try {
@@ -111,7 +255,7 @@ async function importFromLichess(gameId) {
 }
 
 /**
- * Parse teks PGN menggunakan `chess.js`.
+ * Parse teks PGN menggunakan `chess.js`, termasuk ekstraksi clock `[%clk ...]` dan ECO/Opening.
  * @param {string} pgnText
  * @param {string} [source='PGN']
  * @param {string} [gameId='']
@@ -127,7 +271,6 @@ export function parsePgnText(pgnText, source = 'PGN', gameId = '') {
   const headers = chess.getHeaders ? chess.getHeaders() : chess.header();
   const moves = chess.history({ verbose: true });
 
-  // Tentukan FEN awal (bisa custom FEN bila PGN memakai header [SetUp "1"] & [FEN "..."])
   let startFen = STANDARD_START_FEN;
   if (headers?.FEN) {
     startFen = headers.FEN;
@@ -137,11 +280,22 @@ export function parsePgnText(pgnText, source = 'PGN', gameId = '') {
     startFen = chess.fen();
   }
 
+  let eco = headers?.ECO || '';
+  let opening = headers?.Opening || cleanEcoUrlToOpening(headers?.ECOUrl || '');
+  if (!eco && !opening) {
+    const fallback = detectOpeningFromMoves(moves);
+    eco = fallback.eco;
+    opening = fallback.opening;
+  }
+
+  const clocks = parsePgnClocks(pgnText, moves, headers?.TimeControl || '');
+
   return {
     source,
     gameId,
     startFen,
     moves,
+    clocks,
     pgn: chess.pgn(),
     meta: {
       white: {
@@ -156,8 +310,9 @@ export function parsePgnText(pgnText, source = 'PGN', gameId = '') {
       resultMessage: headers?.Termination || '',
       event: headers?.Event || (source === 'Lichess' ? 'Lichess Game' : 'PGN Manual'),
       date: headers?.Date || headers?.UTCDate || '',
-      timeControl: headers?.TimeControl || '',
-      opening: headers?.Opening || '',
+      timeControl: formatTimeControlLabel(headers?.TimeControl || ''),
+      eco,
+      opening,
     },
   };
 }
@@ -168,7 +323,6 @@ export function parsePgnText(pgnText, source = 'PGN', gameId = '') {
  */
 export function parseFenText(fenText) {
   let normalized = fenText.trim();
-  // Lengkapi FEN singkat yang hanya memiliki piece placement saja
   const parts = normalized.split(/\s+/);
   if (parts.length === 1) {
     normalized = `${parts[0]} w - - 0 1`;
@@ -188,6 +342,7 @@ export function parseFenText(fenText) {
     gameId: '',
     startFen: chess.fen(),
     moves: [],
+    clocks: null,
     pgn: '',
     meta: {
       white: { name: 'Putih', rating: '' },
@@ -197,6 +352,7 @@ export function parseFenText(fenText) {
       event: 'Posisi FEN Kustom',
       date: '',
       timeControl: '',
+      eco: '',
       opening: '',
     },
   };

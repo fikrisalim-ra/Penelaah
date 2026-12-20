@@ -1,44 +1,45 @@
 import { MOVE_CLASSIFICATIONS, formatScore } from '../engine/reviewAnalyzer.js';
+import { formatEcoOpening } from '../importers/gameImporter.js';
 
 /**
- * Render & interaksi daftar notasi langkah, ringkasan akurasi, grafik eval, dan feedback langkah.
+ * Render & interaksi daftar notasi langkah (dengan internal container scrollTop — tanpa menggeser window),
+ * ringkasan akurasi, grafik eval 76px, tab Ringkasan (breakdown + metadata lengkap), dan feedback langkah.
  */
 export class MoveListView {
   constructor({ onSelectPly }) {
     this.onSelectPly = onSelectPly;
     this.listEl = document.getElementById('move-list');
     this.countBadgeEl = document.getElementById('move-count-badge');
-    this.reviewSummaryEl = document.getElementById('review-summary');
+
+    this.reviewCompactEl = document.getElementById('review-compact');
     this.accWhiteEl = document.getElementById('acc-white-val');
     this.accBlackEl = document.getElementById('acc-black-val');
-    this.breakdownEl = document.getElementById('class-breakdown');
     this.chartSvgEl = document.getElementById('eval-chart-svg');
+
+    this.breakdownEl = document.getElementById('class-breakdown');
+    this.metaDetailEl = document.getElementById('meta-detail-list');
+    this.openingChipEl = document.getElementById('opening-chip');
     this.feedbackEl = document.getElementById('move-feedback');
+
     this._reviewData = null;
   }
 
   /**
    * Render ulang daftar notasi langkah (format 2 kolom: Nomor | Putih | Hitam).
-   *
-   * @param {Array<object>} moves - Verbose moves dari chess.js
-   * @param {number} currentPly - 0 = posisi awal, 1..N = langkah aktif
-   * @param {object | null} reviewData - Hasil runFullGameReview (opsional)
    */
   renderMoves(moves, currentPly, reviewData = null) {
     this._reviewData = reviewData;
     const total = moves.length;
-    this.countBadgeEl.textContent = `${total} ply`;
+    this.countBadgeEl.textContent = `${total}`;
 
     if (total === 0) {
       this.listEl.innerHTML =
-        '<div class="movelist-empty">Belum ada langkah. Impor game dari Chess.com / Lichess, tempel PGN, atau gerakkan bidak langsung di papan.</div>';
+        '<div class="movelist-empty">Belum ada langkah. Impor game dari Chess.com / Lichess, cari username, tempel PGN, atau gerakkan bidak langsung di papan.</div>';
       this.renderMoveFeedback(null);
       return;
     }
 
     const fragment = document.createDocumentFragment();
-
-    // Tentukan apakah langkah pertama milik Hitam (misal PGN mulai dari FEN giliran Hitam)
     let i = 0;
     let moveNum = 1;
 
@@ -70,6 +71,7 @@ export class MoveListView {
       } else {
         const emptyBlack = document.createElement('span');
         emptyBlack.className = 'move-cell move-placeholder';
+        emptyBlack.textContent = '…';
         row.appendChild(emptyBlack);
       }
 
@@ -79,7 +81,7 @@ export class MoveListView {
 
     this.listEl.innerHTML = '';
     this.listEl.appendChild(fragment);
-    this._scrollToActive();
+    this._scrollContainerToActive();
     this.renderMoveFeedback(
       reviewData && currentPly > 0 ? reviewData.moveReviews[currentPly - 1] : null
     );
@@ -122,8 +124,11 @@ export class MoveListView {
     if (currentPly > 0) {
       const target = this.listEl.querySelector(`.move-cell[data-ply="${currentPly}"]`);
       if (target) target.classList.add('active');
+    } else {
+      this.listEl.scrollTop = 0;
     }
-    this._scrollToActive();
+
+    this._scrollContainerToActive();
 
     const reviewItem =
       this._reviewData && currentPly > 0 ? this._reviewData.moveReviews[currentPly - 1] : null;
@@ -131,54 +136,134 @@ export class MoveListView {
     this._updateChartMarker(currentPly);
   }
 
-  _scrollToActive() {
+  /**
+   * Scroll INTERNAL hanya pada container `#move-list` (scrollTop) agar halaman utama (`window`)
+   * tidak pernah ikut lompat atau bergeser saat navigasi keyboard/klik.
+   */
+  _scrollContainerToActive() {
     const active = this.listEl.querySelector('.move-cell.active');
-    if (active) {
-      active.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (!active) return;
+
+    const container = this.listEl;
+    if (container.clientHeight === 0) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+
+    const itemTop = activeRect.top - containerRect.top + container.scrollTop;
+    const itemBottom = itemTop + activeRect.height;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + container.clientHeight;
+    const padding = 8;
+
+    if (itemTop - padding < viewTop) {
+      container.scrollTop = Math.max(0, itemTop - padding);
+    } else if (itemBottom + padding > viewBottom) {
+      container.scrollTop = itemBottom + padding - container.clientHeight;
     }
   }
 
   /**
-   * Tampilkan ringkasan Akurasi Putih & Hitam, grafik eval, dan breakdown klasifikasi.
+   * Tampilkan info ECO ringkas di panel Review & detail metadata lengkap di Tab Ringkasan.
+   */
+  renderGameMetadata(source, meta, moveCount) {
+    const ecoOpening = formatEcoOpening(meta?.eco, meta?.opening);
+
+    if (ecoOpening) {
+      this.openingChipEl.textContent = ecoOpening;
+      this.openingChipEl.title = ecoOpening;
+      this.openingChipEl.classList.remove('hidden');
+    } else {
+      this.openingChipEl.textContent = '';
+      this.openingChipEl.classList.add('hidden');
+    }
+
+    if (!meta || (source === 'Board' && moveCount === 0)) {
+      this.metaDetailEl.innerHTML =
+        '<div class="summary-empty">Belum ada game yang diimpor.</div>';
+      return;
+    }
+
+    const rows = [
+      ['Sumber', source],
+      [
+        'Putih',
+        `${meta.white?.name || 'Putih'}${meta.white?.rating ? ` (${meta.white.rating})` : ''}`,
+      ],
+      [
+        'Hitam',
+        `${meta.black?.name || 'Hitam'}${meta.black?.rating ? ` (${meta.black.rating})` : ''}`,
+      ],
+      ['Hasil', meta.result || '*'],
+      ['Pembukaan', ecoOpening || '—'],
+      ['Kontrol Waktu', meta.timeControl || '—'],
+      ['Event', meta.event || '—'],
+      ['Tanggal', meta.date || '—'],
+      ['Keterangan', meta.resultMessage || '—'],
+    ].filter(([, val]) => val && val !== '—');
+
+    this.metaDetailEl.innerHTML = rows
+      .map(
+        ([k, v]) => `
+        <div class="meta-detail-row">
+          <span class="meta-detail-key">${k}</span>
+          <span class="meta-detail-val">${v}</span>
+        </div>
+      `
+      )
+      .join('');
+  }
+
+  /**
+   * Tampilkan Akurasi Putih/Hitam & Eval Graph (di panel utama) + Breakdown kategori (di Tab Ringkasan).
    */
   renderReviewSummary(reviewData, currentPly) {
     this._reviewData = reviewData;
     if (!reviewData) {
-      this.reviewSummaryEl.classList.add('hidden');
+      this.reviewCompactEl.classList.add('hidden');
       this.feedbackEl.classList.add('hidden');
+      this.breakdownEl.innerHTML =
+        '<div class="summary-empty">Jalankan <strong>Analisis Penuh</strong> untuk melihat breakdown Best, Excellent, Good, Inaccuracy, Mistake, dan Blunder.</div>';
       return;
     }
 
     const { summary, evals } = reviewData;
-    this.reviewSummaryEl.classList.remove('hidden');
+    this.reviewCompactEl.classList.remove('hidden');
     this.accWhiteEl.textContent = `${summary.whiteAccuracy.toFixed(1)}%`;
     this.accBlackEl.textContent = `${summary.blackAccuracy.toFixed(1)}%`;
 
-    // Render breakdown kategori
+    // Breakdown lengkap ditempatkan di Tab Ringkasan agar layar utama tetap 100vh bersih
     const order = ['best', 'excellent', 'good', 'inaccuracy', 'mistake', 'blunder'];
-    this.breakdownEl.innerHTML = order
-      .map((key) => {
-        const meta = MOVE_CLASSIFICATIONS[key];
-        const wCount = summary.counts.w[key];
-        const bCount = summary.counts.b[key];
-        return `
-          <div class="breakdown-row">
-            <span class="bd-val mono">${wCount}</span>
-            <span class="bd-label">
-              <span class="bd-dot" style="background:${meta.color}"></span>
-              ${meta.label}
-            </span>
-            <span class="bd-val mono">${bCount}</span>
-          </div>
-        `;
-      })
-      .join('');
+    this.breakdownEl.innerHTML = `
+      <div class="breakdown-header">
+        <span>Putih</span>
+        <span>Kategori</span>
+        <span>Hitam</span>
+      </div>
+      ${order
+        .map((key) => {
+          const meta = MOVE_CLASSIFICATIONS[key];
+          const wCount = summary.counts.w[key];
+          const bCount = summary.counts.b[key];
+          return `
+            <div class="breakdown-row">
+              <span class="bd-val mono">${wCount}</span>
+              <span class="bd-label">
+                <span class="bd-dot" style="background:${meta.color}"></span>
+                ${meta.label}
+              </span>
+              <span class="bd-val mono">${bCount}</span>
+            </div>
+          `;
+        })
+        .join('')}
+    `;
 
     this._renderEvalChart(evals, currentPly);
   }
 
   /**
-   * Grafik advantage SVG sparkline yang interaktif (klik untuk lompat ke langkah).
+   * Grafik advantage SVG sparkline ringkas (tinggi 76px) yang bisa diklik.
    */
   _renderEvalChart(evals, currentPly) {
     if (!evals || evals.length < 2) {
@@ -186,8 +271,8 @@ export class MoveListView {
       return;
     }
 
-    const W = 300;
-    const H = 68;
+    const W = 320;
+    const H = 76;
     const maxIdx = evals.length - 1;
 
     const points = evals.map((ev, idx) => {
@@ -202,9 +287,9 @@ export class MoveListView {
     const areaPath = `${linePath} L${W},${H} L0,${H} Z`;
 
     this.chartSvgEl.innerHTML = `
-      <rect x="0" y="0" width="${W}" height="${H}" fill="#141923" rx="4"/>
+      <rect x="0" y="0" width="${W}" height="${H}" fill="#121824" rx="4"/>
       <path d="${areaPath}" fill="rgba(241, 245, 249, 0.22)"/>
-      <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="rgba(148, 163, 184, 0.25)" stroke-dasharray="3 3" stroke-width="1"/>
+      <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="rgba(148, 163, 184, 0.28)" stroke-dasharray="3 3" stroke-width="1"/>
       <path d="${linePath}" fill="none" stroke="#10b981" stroke-width="1.8"/>
       <line id="chart-cursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#f8fafc" stroke-width="1.5" opacity="0.85"/>
     `;
@@ -223,13 +308,13 @@ export class MoveListView {
     const cursor = document.getElementById('chart-cursor');
     if (!cursor || !this._reviewData?.evals) return;
     const maxIdx = Math.max(1, this._reviewData.evals.length - 1);
-    const x = (Math.min(currentPly, maxIdx) / maxIdx) * 300;
+    const x = (Math.min(currentPly, maxIdx) / maxIdx) * 320;
     cursor.setAttribute('x1', x.toFixed(1));
     cursor.setAttribute('x2', x.toFixed(1));
   }
 
   /**
-   * Tampilkan detail evaluasi langkah yang sedang dipilih (klasifikasi, kehilangan Win%, best move).
+   * Tampilkan detail evaluasi langkah yang sedang dipilih di atas daftar notasi.
    */
   renderMoveFeedback(reviewItem) {
     if (!reviewItem) {
@@ -243,8 +328,7 @@ export class MoveListView {
       !reviewItem.isEngineBest && reviewItem.bestSan
         ? ` · Terbaik: <strong>${reviewItem.bestSan}</strong>`
         : '';
-    const lossHint =
-      reviewItem.winLoss > 0.5 ? ` (−${reviewItem.winLoss}% win)` : '';
+    const lossHint = reviewItem.winLoss > 0.5 ? ` (−${reviewItem.winLoss}%)` : '';
 
     this.feedbackEl.className = `move-feedback feedback-${cls.key}`;
     this.feedbackEl.innerHTML = `

@@ -106,6 +106,96 @@ export function replayChessComMoves(moveList, initialFen) {
 }
 
 /**
+ * Bersihkan slug ECOUrl Chess.com menjadi nama pembukaan yang rapi.
+ * Contoh: ".../openings/Scandinavian-Defense-Mieses-Kotrc-Variation-3...Qa5"
+ *       -> "Scandinavian Defense Mieses Kotrc Variation"
+ */
+export function cleanEcoUrlToOpening(ecoUrl) {
+  if (!ecoUrl || typeof ecoUrl !== 'string') return '';
+  const slug = ecoUrl.split('/').filter(Boolean).pop() || '';
+  if (!slug) return '';
+  const decoded = decodeURIComponent(slug);
+  // Potong bagian urutan langkah di belakang slug (misal "-2.exd5-Qxd5" atau "-3...Qa5")
+  const withoutMoves = decoded.replace(/-\d+\.{1,3}.*$/, '');
+  return withoutMoves.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Ekstrak base time dalam detik dari TimeControl PGN (misal "600", "180+2")
+ * atau `game.baseTime1` (deciseconds).
+ */
+function parseInitialClockSeconds(timeControl, baseTime1) {
+  if (timeControl) {
+    const str = String(timeControl).trim();
+    if (!str.includes('/')) {
+      const baseSec = Number(str.split('+')[0]);
+      if (!Number.isNaN(baseSec) && baseSec > 0) return baseSec;
+    }
+  }
+  if (typeof baseTime1 === 'number' && baseTime1 > 0) {
+    // Di Chess.com callback, baseTime1 biasanya dalam deciseconds (misal 6000 = 600s)
+    return baseTime1 >= 1000 ? baseTime1 / 10 : baseTime1;
+  }
+  return null;
+}
+
+/**
+ * Parse `game.moveTimestamps` (string deciseconds dipisah koma, misal "5998,5985,...")
+ * menjadi array snapshot clock per ply: `clocks[0] = awal`, `clocks[ply] = { w, b }` (dalam detik).
+ *
+ * @param {string | number[]} rawTimestamps
+ * @param {Array<object>} moves - Verbose moves dari chess.js
+ * @param {number | null} initialSeconds
+ * @returns {Array<{ w: number | null, b: number | null }> | null}
+ */
+export function parseMoveTimestampsToClocks(rawTimestamps, moves, initialSeconds = null) {
+  if (!rawTimestamps || !Array.isArray(moves) || moves.length === 0) return null;
+
+  const list = Array.isArray(rawTimestamps)
+    ? rawTimestamps.map(Number)
+    : String(rawTimestamps)
+        .split(',')
+        .map((s) => Number(s.trim()));
+
+  const validList = list.filter((n) => !Number.isNaN(n) && n >= 0);
+  if (validList.length === 0) return null;
+
+  // Deteksi skala: Chess.com live callback memakai deciseconds (persepuluh detik).
+  // Jika baseTime tersedia & nilai pertama ~10x baseTime, bagi 10. Default bagi 10 sesuai spec Chess.com.
+  let divisor = 10;
+  if (initialSeconds && validList[0] > 0) {
+    const ratio = validList[0] / initialSeconds;
+    if (ratio >= 0.4 && ratio <= 1.6) {
+      divisor = 1;
+    } else if (ratio >= 400 && ratio <= 1600) {
+      divisor = 1000;
+    }
+  }
+
+  const startW = initialSeconds ?? (validList[0] != null ? validList[0] / divisor : null);
+  const startB = initialSeconds ?? (validList[1] != null ? validList[1] / divisor : startW);
+
+  const clocks = [{ w: startW, b: startB }];
+  let curW = startW;
+  let curB = startB;
+
+  for (let i = 0; i < moves.length; i++) {
+    const ts = list[i];
+    if (ts != null && !Number.isNaN(ts) && ts >= 0) {
+      const sec = ts / divisor;
+      if (moves[i].color === 'w') {
+        curW = sec;
+      } else {
+        curB = sec;
+      }
+    }
+    clocks.push({ w: curW, b: curB });
+  }
+
+  return clocks;
+}
+
+/**
  * Helper: format time control mentah (misal "600", "180+2") ke label ringkas.
  */
 function formatTimeControl(tc) {
@@ -120,8 +210,8 @@ function formatTimeControl(tc) {
 }
 
 /**
- * Ekstrak nama pemain, rating, hasil, dan metadata pertandingan dari response JSON
- * Cloudflare Worker proxy (`chess.com/callback/live/game/{id}`).
+ * Ekstrak nama pemain, rating, hasil, clock (`moveTimestamps`), ECO & pembukaan,
+ * serta langkah legal dari response JSON Cloudflare Worker proxy.
  *
  * @param {object} payload - Response JSON dari worker proxy
  * @param {string} gameId
@@ -161,12 +251,11 @@ export function parseChessComPayload(payload, gameId) {
     result = '1/2-1/2';
   }
 
-  // Ambil pembukaan dari ECOUrl atau Opening header jika ada
-  let opening = pgnHeaders.Opening || '';
-  if (!opening && pgnHeaders.ECOUrl) {
-    const slug = pgnHeaders.ECOUrl.split('/').filter(Boolean).pop() || '';
-    opening = decodeURIComponent(slug).replace(/-/g, ' ');
-  }
+  const eco = pgnHeaders.ECO || game.eco || '';
+  const opening =
+    pgnHeaders.Opening ||
+    game.openingName ||
+    cleanEcoUrlToOpening(pgnHeaders.ECOUrl || game.ecoUrl || '');
 
   const startFen =
     pgnHeaders.SetUp === '1' && pgnHeaders.FEN
@@ -194,6 +283,9 @@ export function parseChessComPayload(payload, gameId) {
     resolvedStartFen = startFen || new Chess().fen();
   }
 
+  const initialSeconds = parseInitialClockSeconds(pgnHeaders.TimeControl, game.baseTime1);
+  const clocks = parseMoveTimestampsToClocks(game.moveTimestamps, moves, initialSeconds);
+
   // Set header PGN pada instance chess agar fitur Salin PGN ikut rapi
   chess.setHeader('Event', pgnHeaders.Event || 'Live Chess');
   chess.setHeader('Site', 'Chess.com');
@@ -201,6 +293,7 @@ export function parseChessComPayload(payload, gameId) {
   chess.setHeader('Black', String(blackName));
   if (whiteRating) chess.setHeader('WhiteElo', String(whiteRating));
   if (blackRating) chess.setHeader('BlackElo', String(blackRating));
+  if (eco) chess.setHeader('ECO', String(eco));
   chess.setHeader('Result', result);
 
   return {
@@ -208,6 +301,7 @@ export function parseChessComPayload(payload, gameId) {
     gameId,
     startFen: resolvedStartFen,
     moves,
+    clocks,
     pgn: chess.pgn(),
     meta: {
       white: { name: String(whiteName), rating: whiteRating ? String(whiteRating) : '' },
@@ -217,7 +311,8 @@ export function parseChessComPayload(payload, gameId) {
       event: pgnHeaders.Event || 'Chess.com Game',
       date: pgnHeaders.Date || '',
       timeControl: formatTimeControl(pgnHeaders.TimeControl || game.baseTime1),
-      opening,
+      eco: String(eco || ''),
+      opening: String(opening || ''),
     },
   };
 }
