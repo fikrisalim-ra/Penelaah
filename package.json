@@ -1,0 +1,21 @@
+{
+  "name": "penelaah",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Penelaah — Aplikasi web analisis catur 100% client-side (PE-Lab)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@lichess-org/chessground": "^10.5.0",
+    "chess.js": "^1.4.0",
+    "coi-serviceworker": "^0.1.7",
+    "stockfish": "^19.0.2"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}

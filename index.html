@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- WAJIB dimuat paling pertama untuk mengaktifkan COOP/COEP & SharedArrayBuffer di GitHub Pages -->
+    <script src="./coi-serviceworker.min.js"></script>
+    <title>Penelaah — Analisis Catur Client-Side | PE-Lab</title>
+    <meta
+      name="description"
+      content="Penelaah adalah aplikasi web analisis catur 100% client-side berbasis Stockfish WASM dari seri PE-Lab. Impor langsung dari Chess.com, Lichess, PGN, atau FEN."
+    />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+      crossorigin="anonymous"
+    />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Top Header & Import Bar -->
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">♞</div>
+          <div class="brand-text">
+            <div class="brand-title-row">
+              <h1>Penelaah</h1>
+              <span class="badge-pelab">PE-Lab</span>
+            </div>
+            <p class="brand-sub">Analisis Catur Client-Side</p>
+          </div>
+        </div>
+
+        <form id="import-form" class="import-bar" autocomplete="off">
+          <div class="import-input-wrap">
+            <span id="input-type-pill" class="input-type-pill" title="Deteksi otomatis tipe input">Auto</span>
+            <input
+              id="import-input"
+              type="text"
+              placeholder="Tempel link Chess.com, link Lichess, PGN, atau FEN..."
+              aria-label="Input link Chess.com, Lichess, PGN, atau FEN"
+            />
+            <button type="button" id="btn-clear-input" class="icon-btn-inline hidden" title="Bersihkan input" aria-label="Bersihkan input">✕</button>
+          </div>
+          <button type="submit" id="btn-import" class="btn btn-primary">
+            <span class="btn-label">Muat Game</span>
+          </button>
+          <button type="button" id="btn-open-modal" class="btn btn-secondary" title="Tempel PGN atau FEN manual">
+            PGN / FEN
+          </button>
+        </form>
+
+        <div class="header-status">
+          <span id="engine-status-pill" class="status-pill status-loading" title="Status engine Stockfish WASM">
+            <span class="status-dot"></span>
+            <span id="engine-status-text">Memuat Engine...</span>
+          </span>
+        </div>
+      </header>
+
+      <!-- Notification Toast / Banner -->
+      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+      <!-- Main Workspace -->
+      <main class="workspace">
+        <!-- Left / Center: Eval Bar + Board + Controls -->
+        <section class="board-column">
+          <!-- Top Player Bar -->
+          <div id="player-top" class="player-card">
+            <div class="player-left">
+              <span class="player-color-dot dot-black" id="player-top-dot"></span>
+              <span class="player-name" id="player-top-name">Hitam</span>
+              <span class="player-rating" id="player-top-rating"></span>
+            </div>
+            <div class="player-right">
+              <span class="player-accuracy hidden" id="player-top-accuracy"></span>
+              <span class="player-result-tag hidden" id="player-top-result"></span>
+            </div>
+          </div>
+
+          <!-- Board Stage (Eval Bar + Chessground) -->
+          <div class="board-stage">
+            <!-- Vertical Eval Bar -->
+            <div id="eval-bar" class="eval-bar" title="Evaluasi posisi (perspektif Putih)">
+              <div id="eval-bar-fill" class="eval-bar-fill" style="height: 50%"></div>
+              <span id="eval-score-top" class="eval-label eval-label-top"></span>
+              <span id="eval-score-bottom" class="eval-label eval-label-bottom">0.0</span>
+            </div>
+
+            <!-- Interactive Chessground Container -->
+            <div class="board-frame">
+              <div id="chessboard" class="chessboard-mount"></div>
+              <!-- Promotion Picker Overlay -->
+              <div id="promo-overlay" class="promo-overlay hidden" role="dialog" aria-label="Pilih bidak promosi">
+                <div class="promo-dialog">
+                  <p class="promo-title">Pilih Promosi</p>
+                  <div class="promo-buttons">
+                    <button type="button" data-piece="q" class="promo-btn">♛ Menteri</button>
+                    <button type="button" data-piece="r" class="promo-btn">♜ Benteng</button>
+                    <button type="button" data-piece="b" class="promo-btn">♝ Gajah</button>
+                    <button type="button" data-piece="n" class="promo-btn">♞ Kuda</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Player Bar -->
+          <div id="player-bottom" class="player-card">
+            <div class="player-left">
+              <span class="player-color-dot dot-white" id="player-bottom-dot"></span>
+              <span class="player-name" id="player-bottom-name">Putih</span>
+              <span class="player-rating" id="player-bottom-rating"></span>
+            </div>
+            <div class="player-right">
+              <span class="player-accuracy hidden" id="player-bottom-accuracy"></span>
+              <span class="player-result-tag hidden" id="player-bottom-result"></span>
+            </div>
+          </div>
+
+          <!-- Exploration Mode Banner -->
+          <div id="explore-banner" class="explore-banner hidden">
+            <span>🔍 Mode Eksplorasi Variasi (di luar langkah asli)</span>
+            <button type="button" id="btn-exit-explore" class="btn btn-xs btn-secondary">Kembali ke Game</button>
+          </div>
+
+          <!-- Navigation Controls -->
+          <div class="board-controls">
+            <div class="nav-group">
+              <button type="button" id="btn-first" class="ctrl-btn" title="Langkah pertama (Arrow Up / Home)" aria-label="Langkah pertama">⏮</button>
+              <button type="button" id="btn-prev" class="ctrl-btn" title="Langkah sebelumnya (Arrow Left)" aria-label="Langkah sebelumnya">◀</button>
+              <button type="button" id="btn-next" class="ctrl-btn" title="Langkah berikutnya (Arrow Right)" aria-label="Langkah berikutnya">▶</button>
+              <button type="button" id="btn-last" class="ctrl-btn" title="Langkah terakhir (Arrow Down / End)" aria-label="Langkah terakhir">⏭</button>
+            </div>
+            <div class="nav-group">
+              <button type="button" id="btn-flip" class="ctrl-btn ctrl-btn-text" title="Balik papan (F)">
+                ⇅ Balik
+              </button>
+              <button type="button" id="btn-copy-fen" class="ctrl-btn ctrl-btn-text" title="Salin FEN posisi saat ini">
+                Salin FEN
+              </button>
+              <button type="button" id="btn-reset-board" class="ctrl-btn ctrl-btn-text" title="Reset ke papan awal">
+                Reset
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Sidebar: Engine Analysis, Full Review & Move List -->
+        <aside class="analysis-column">
+          <!-- Game Meta Card -->
+          <div id="game-meta-bar" class="card meta-card hidden">
+            <div class="meta-row">
+              <span id="meta-source" class="meta-source-badge">PGN</span>
+              <span id="meta-event" class="meta-event">Pertandingan</span>
+              <span id="meta-result" class="meta-result">*</span>
+            </div>
+            <div id="meta-sub" class="meta-sub"></div>
+          </div>
+
+          <!-- Live Engine Analysis (MultiPV = 3) -->
+          <section class="card engine-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h2>Analisis Engine</h2>
+                <span id="engine-depth-badge" class="mono-badge">Depth 0</span>
+              </div>
+              <div class="card-actions">
+                <label class="toggle-switch" title="Aktifkan/matikan analisis live">
+                  <input type="checkbox" id="toggle-live-engine" checked />
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div id="pv-lines" class="pv-lines">
+              <div class="pv-empty">Menunggu posisi atau inisialisasi Stockfish...</div>
+            </div>
+          </section>
+
+          <!-- Full Game Review Card -->
+          <section class="card review-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h2>Review Pertandingan</h2>
+              </div>
+              <div class="review-controls">
+                <select id="review-depth-select" class="select-compact" title="Kedalaman analisis penuh">
+                  <option value="12">Depth 12 (Cepat)</option>
+                  <option value="14" selected>Depth 14 (Seimbang)</option>
+                  <option value="16">Depth 16 (Dalam)</option>
+                </select>
+                <button type="button" id="btn-full-review" class="btn btn-accent">
+                  Analisis Penuh
+                </button>
+                <button type="button" id="btn-cancel-review" class="btn btn-danger hidden">
+                  Batal
+                </button>
+              </div>
+            </div>
+
+            <!-- Review Progress -->
+            <div id="review-progress-wrap" class="review-progress-wrap hidden">
+              <div class="progress-text-row">
+                <span id="review-progress-label">Menganalisis langkah 0 / 0...</span>
+                <span id="review-progress-pct" class="mono">0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="review-progress-bar" class="progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <!-- Review Summary (shown after full review) -->
+            <div id="review-summary" class="review-summary hidden">
+              <div class="accuracy-grid">
+                <div class="accuracy-box accuracy-white">
+                  <span class="acc-label">Akurasi Putih</span>
+                  <span id="acc-white-val" class="acc-value">—</span>
+                </div>
+                <div class="accuracy-box accuracy-black">
+                  <span class="acc-label">Akurasi Hitam</span>
+                  <span id="acc-black-val" class="acc-value">—</span>
+                </div>
+              </div>
+
+              <!-- Advantage Graph Sparkline -->
+              <div id="eval-chart-wrap" class="eval-chart-wrap" title="Klik grafik untuk melompat ke langkah tersebut">
+                <svg id="eval-chart-svg" class="eval-chart-svg" viewBox="0 0 300 68" preserveAspectRatio="none"></svg>
+              </div>
+
+              <!-- Classification Breakdown -->
+              <div id="class-breakdown" class="class-breakdown"></div>
+            </div>
+
+            <!-- Current Move Feedback Banner -->
+            <div id="move-feedback" class="move-feedback hidden"></div>
+          </section>
+
+          <!-- Move List Card -->
+          <section class="card movelist-card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <h2>Notasi Langkah</h2>
+                <span id="move-count-badge" class="mono-badge">0 langkah</span>
+              </div>
+              <button type="button" id="btn-copy-pgn" class="btn btn-ghost btn-xs" title="Salin PGN">
+                Salin PGN
+              </button>
+            </div>
+            <div id="move-list" class="move-list" role="list">
+              <div class="movelist-empty">
+                Belum ada langkah. Impor game dari Chess.com / Lichess, tempel PGN, atau gerakkan bidak langsung di papan.
+              </div>
+            </div>
+          </section>
+
+          <!-- Keyboard Hint Footer -->
+          <footer class="shortcut-hints">
+            <span><kbd>←</kbd> <kbd>→</kbd> Langkah</span>
+            <span><kbd>↑</kbd> <kbd>↓</kbd> Awal/Akhir</span>
+            <span><kbd>F</kbd> Balik Papan</span>
+          </footer>
+        </aside>
+      </main>
+    </div>
+
+    <!-- Modal Paste PGN / FEN Manual -->
+    <div id="pgn-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3 id="modal-title">Impor PGN atau FEN Manual</h3>
+          <button type="button" id="btn-close-modal" class="icon-btn" aria-label="Tutup modal">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-desc">
+            Tempel notasi <strong>PGN</strong> lengkap atau string <strong>FEN</strong> posisi tertentu di bawah ini. Penelaah akan mendeteksi formatnya secara otomatis.
+          </p>
+          <textarea
+            id="modal-textarea"
+            rows="9"
+            placeholder="Contoh PGN:&#10;1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ...&#10;&#10;Atau contoh FEN:&#10;r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
+          ></textarea>
+          <div class="modal-samples">
+            <span class="samples-label">Coba contoh cepat:</span>
+            <button type="button" id="btn-sample-opera" class="chip-btn">Opera Game (Morphy)</button>
+            <button type="button" id="btn-sample-fen" class="chip-btn">Posisi Taktik (FEN)</button>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-modal" class="btn btn-secondary">Batal</button>
+          <button type="button" id="btn-submit-modal" class="btn btn-primary">Muat ke Papan</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
