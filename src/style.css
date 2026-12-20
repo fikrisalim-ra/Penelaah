@@ -1761,30 +1761,52 @@ textarea {
 
 /* Welcome & Performance Disclaimer Modal + PE-Lab Promo Card */
 .modal-card-welcome {
-  max-width: 560px;
+  max-width: 590px;
+  border-color: rgba(16, 185, 129, 0.28);
 }
 
-.welcome-header {
-  padding: 15px 18px;
+.welcome-hero {
+  padding: 16px 18px 14px;
+  background: radial-gradient(
+      circle at 12% 0%,
+      rgba(16, 185, 129, 0.2) 0%,
+      rgba(17, 24, 39, 0) 62%
+    ),
+    var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .welcome-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
 }
 
-.welcome-logo {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  object-fit: cover;
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28);
+.welcome-logo-ring {
+  padding: 2px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.7), rgba(56, 189, 248, 0.35));
+  box-shadow: 0 6px 20px rgba(16, 185, 129, 0.25);
   flex-shrink: 0;
 }
 
+.welcome-logo {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  object-fit: cover;
+  display: block;
+}
+
+.welcome-heading-group h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
 .welcome-sub {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
   font-size: 12px;
   color: var(--text-secondary);
 }
@@ -1792,54 +1814,222 @@ textarea {
 .welcome-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
   max-height: 70vh;
   overflow-y: auto;
 }
 
-.welcome-points {
-  display: flex;
-  flex-direction: column;
+.welcome-highlights {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
 
-.welcome-point {
+.wh-card {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 9px 11px;
-  border-radius: 9px;
+  gap: 9px;
+  padding: 10px 11px;
+  border-radius: 10px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
 }
 
-.welcome-point-warn {
-  background: rgba(250, 204, 21, 0.08);
-  border-color: rgba(250, 204, 21, 0.28);
-}
-
-.wp-icon {
-  font-size: 16px;
-  line-height: 1.3;
+.wh-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
   flex-shrink: 0;
 }
 
-.welcome-point strong {
+.wh-icon-emerald {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.wh-icon-cyan {
+  background: rgba(34, 211, 238, 0.14);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+}
+
+.wh-card strong {
   display: block;
   font-size: 12.5px;
   color: var(--text-primary);
   margin-bottom: 2px;
 }
 
-.welcome-point p {
+.wh-card p {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   line-height: 1.45;
 }
 
+/* Performance Callout Banner */
+.welcome-perf-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(250, 204, 21, 0.07);
+  border: 1px solid rgba(250, 204, 21, 0.24);
+  border-left: 3px solid #facc15;
+}
+
+.wp-banner-icon {
+  font-size: 16px;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+
+.wp-banner-text strong {
+  display: block;
+  font-size: 12.5px;
+  color: #fef08a;
+  margin-bottom: 2px;
+}
+
+.wp-banner-text p {
+  margin: 0;
+  font-size: 11.8px;
+  color: var(--text-secondary);
+  line-height: 1.48;
+}
+
+/* Upgraded Tips Biar Lebih Ringan Box */
+.welcome-tips-box {
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.08), rgba(15, 23, 42, 0.9));
+  border: 1px solid rgba(16, 185, 129, 0.26);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.welcome-tips-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tips-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ecfdf5;
+}
+
+.tips-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.welcome-tips-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tip-row {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(11, 15, 23, 0.52);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.tip-ui-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.tip-chip-auto {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: #e2e8f0;
+}
+
+.tip-chip-depth {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34d399;
+}
+
+.tip-chip-live {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
+
+.tip-desc {
+  font-size: 11.8px;
+  color: var(--text-secondary);
+  line-height: 1.42;
+}
+
+.tip-desc strong {
+  color: var(--text-primary);
+}
+
 .welcome-footer {
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.welcome-lite-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.welcome-lite-opt input {
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+.welcome-lite-opt:hover {
+  color: var(--text-primary);
+}
+
+@media (max-width: 560px) {
+  .welcome-highlights {
+    grid-template-columns: 1fr;
+  }
+
+  .tip-row {
+    grid-template-columns: 60px minmax(0, 1fr);
+    gap: 8px;
+  }
 }
 
 .info-mini-logo {

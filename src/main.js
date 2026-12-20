@@ -199,6 +199,7 @@ const els = {
 
   welcomeModal: document.getElementById('welcome-modal'),
   btnAcceptWelcome: document.getElementById('btn-accept-welcome'),
+  chkWelcomeLite: document.getElementById('chk-welcome-lite'),
 
   infoModal: document.getElementById('info-modal'),
   btnCloseInfo: document.getElementById('btn-close-info'),
@@ -944,10 +945,18 @@ function closeInfoModal() {
 }
 
 function openWelcomeModal() {
+  if (els.chkWelcomeLite) {
+    els.chkWelcomeLite.checked = !state.autoReview;
+  }
   els.welcomeModal.classList.remove('hidden');
 }
 
 function closeWelcomeModal() {
+  if (els.chkWelcomeLite?.checked) {
+    state.autoReview = false;
+    els.toggleAutoReview.checked = false;
+    saveAutoReviewPref(false);
+  }
   els.welcomeModal.classList.add('hidden');
   markWelcomeSeen();
 }

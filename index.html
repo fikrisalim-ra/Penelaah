@@ -331,50 +331,80 @@
     <!-- Modal Welcome & Performance Disclaimer (Kunjungan Pertama) -->
     <div id="welcome-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-modal-title">
       <div class="modal-card modal-card-welcome">
-        <div class="modal-header welcome-header">
+        <div class="welcome-hero">
           <div class="welcome-brand">
-            <img src="./asset/Penelaah-hd.png" alt="Logo Penelaah" class="welcome-logo" width="40" height="40" />
-            <div>
+            <div class="welcome-logo-ring">
+              <img src="./asset/Penelaah-hd.png" alt="Logo Penelaah" class="welcome-logo" width="44" height="44" />
+            </div>
+            <div class="welcome-heading-group">
               <div class="brand-title-row">
                 <h3 id="welcome-modal-title">Selamat Datang di Penelaah</h3>
                 <span class="badge-pelab">PE-Lab</span>
               </div>
-              <p class="welcome-sub">Web analisis catur gratis, cepat, dan tanpa batas review.</p>
+              <p class="welcome-sub">Analisis catur gratis, privat, dan tanpa batas review — langsung di browsermu.</p>
             </div>
           </div>
         </div>
+
         <div class="modal-body welcome-body">
-          <div class="welcome-points">
-            <div class="welcome-point">
-              <span class="wp-icon">🔒</span>
+          <!-- 2-Column Core Highlights -->
+          <div class="welcome-highlights">
+            <div class="wh-card">
+              <span class="wh-icon wh-icon-emerald">🔒</span>
               <div>
-                <strong>100% Client-Side di Browser Kamu</strong>
-                <p>Seluruh proses evaluasi berjalan lokal di perangkatmu tanpa server backend. Tidak ada antrean server dan data game tetap privat.</p>
+                <strong>100% Client-Side</strong>
+                <p>Berjalan lokal di perangkatmu tanpa server backend. Bebas antrean &amp; data game tetap privat.</p>
               </div>
             </div>
-            <div class="welcome-point">
-              <span class="wp-icon">⚡</span>
+            <div class="wh-card">
+              <span class="wh-icon wh-icon-cyan">⚡</span>
               <div>
-                <strong>Engine Stockfish 19 Multi-Threaded WASM</strong>
-                <p>Memanfaatkan langsung beberapa core CPU perangkatmu melalui WebAssembly agar analisis tajam dan super cepat.</p>
-              </div>
-            </div>
-            <div class="welcome-point welcome-point-warn">
-              <span class="wp-icon">💻</span>
-              <div>
-                <strong>Catatan Performa CPU &amp; RAM</strong>
-                <p>Saat analisis berjalan (terutama <em>Auto-Analisis</em> atau Depth tinggi seperti D14/D16), penggunaan CPU &amp; RAM akan melonjak sementara — wajar jika browser (seperti Chrome) memunculkan notifikasi performa atau kipas laptop berputar lebih kencang.</p>
-              </div>
-            </div>
-            <div class="welcome-point">
-              <span class="wp-icon">💡</span>
-              <div>
-                <strong>Tips Biar Lebih Ringan</strong>
-                <p>Kamu bisa mematikan centang <strong>Auto</strong> di panel Review atau menggunakan <strong>D12</strong> kalau ingin konsumsi daya lebih hemat dan adem.</p>
+                <strong>Stockfish 19 Multi-Thread</strong>
+                <p>Memanfaatkan beberapa core CPU langsung via WebAssembly agar analisis tajam dan cepat.</p>
               </div>
             </div>
           </div>
 
+          <!-- Performance Disclaimer Banner -->
+          <div class="welcome-perf-banner">
+            <span class="wp-banner-icon">⚠️</span>
+            <div class="wp-banner-text">
+              <strong>Catatan Performa CPU &amp; RAM</strong>
+              <p>
+                Saat analisis berjalan (terutama <em>Auto-Analisis</em> atau Depth tinggi), pemakaian CPU &amp; RAM akan melonjak sementara — wajar jika browser seperti Chrome memunculkan notifikasi performa atau kipas laptop berputar lebih kencang.
+              </p>
+            </div>
+          </div>
+
+          <!-- Upgraded Section: Tips Biar Lebih Ringan -->
+          <div class="welcome-tips-box">
+            <div class="welcome-tips-header">
+              <span class="tips-title">💡 Tips Biar Lebih Ringan &amp; Adem</span>
+              <span class="tips-tag">Hemat CPU &amp; Baterai</span>
+            </div>
+            <div class="welcome-tips-list">
+              <div class="tip-row">
+                <span class="tip-ui-chip tip-chip-auto">☐ Auto</span>
+                <div class="tip-desc">
+                  <strong>Matikan Auto-Analisis</strong> saat ingin melihat papan dulu tanpa langsung memicu evaluasi penuh tiap ganti game.
+                </div>
+              </div>
+              <div class="tip-row">
+                <span class="tip-ui-chip tip-chip-depth mono">D12</span>
+                <div class="tip-desc">
+                  <strong>Pilih Depth 12</strong> untuk review harian cepat (~3–5 detik). Gunakan <span class="mono">D14</span>/<span class="mono">D16</span> hanya untuk membedah posisi krusial.
+                </div>
+              </div>
+              <div class="tip-row">
+                <span class="tip-ui-chip tip-chip-live">Live ◯</span>
+                <div class="tip-desc">
+                  <strong>Jeda Analisis Live</strong> lewat sakelar di panel <em>Analisis Engine</em> bila hanya ingin replay langkah dengan santai.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PE-Lab Ecosystem Card -->
           <a
             href="https://fikrisalim-ra.github.io/PE-LAB/"
             target="_blank"
@@ -389,7 +419,12 @@
             <span class="pelab-promo-arrow">↗</span>
           </a>
         </div>
+
         <div class="modal-footer welcome-footer">
+          <label class="welcome-lite-opt" title="Matikan Auto-Analisis sejak awal agar lebih hemat CPU">
+            <input type="checkbox" id="chk-welcome-lite" />
+            <span>Mulai dengan Mode Ringan (matikan Auto)</span>
+          </label>
           <button type="button" id="btn-accept-welcome" class="btn btn-primary">
             Mengerti, Mulai Analisis
           </button>
