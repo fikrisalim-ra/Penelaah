@@ -1039,13 +1039,7 @@ function renderUsernameGames(username, games) {
     `;
 
     item.addEventListener('click', () => {
-      try {
-        const parsed = parsePgnText(g.pgn, 'Chess.com', '');
-        closeUsernameModal();
-        loadParsedGame(parsed, { orientation: g.userColor });
-      } catch (err) {
-        showToast(`Gagal memuat PGN game: ${err.message}`, 'error');
-      }
+      handleSelectUsernameGame(g, item);
     });
 
     fragment.appendChild(item);
@@ -1053,6 +1047,64 @@ function renderUsernameGames(username, games) {
 
   els.usernameGamesList.appendChild(fragment);
   els.usernameStatus.textContent = `Menampilkan ${games.length} game terakhir milik ${username}. Klik salah satu untuk langsung dianalisis.`;
+}
+
+/**
+ * Muat game pilihan dari modal Cari Username melalui alur link Chess.com (Cloudflare Worker ?id=...)
+ * agar PFP (avatarUrl), Flair, dan moveTimestamps ikut terbaca lengkap.
+ * Jika fetch lewat Worker gagal (misal game daily), otomatis fallback ke PGN dari Public API.
+ */
+async function handleSelectUsernameGame(gameItem, clickedEl) {
+  const allItems = els.usernameGamesList.querySelectorAll('.user-game-item');
+  allItems.forEach((el) => {
+    el.disabled = true;
+  });
+  clickedEl.classList.add('is-loading');
+
+  const prevStatus = els.usernameStatus.textContent;
+  const detected = gameItem.url ? detectInputType(gameItem.url) : { type: 'empty' };
+  const canUseWorker = detected.type === 'chesscom';
+
+  try {
+    let parsedGame = null;
+
+    if (canUseWorker) {
+      els.usernameStatus.textContent = `Memuat game #${detected.id} (PFP, Flair & Clock)...`;
+      try {
+        parsedGame = await importGameFromInput(gameItem.url);
+      } catch (workerErr) {
+        console.warn(
+          '[Penelaah] Fetch via Worker gagal (kemungkinan game daily/non-live), fallback ke PGN Public API:',
+          workerErr
+        );
+      }
+    }
+
+    // Fallback ke PGN dari Chess.com Public API bila Worker gagal atau URL tidak tersedia
+    if (!parsedGame) {
+      if (!gameItem.pgn) {
+        throw new Error('Data PGN cadangan tidak tersedia untuk game ini.');
+      }
+      parsedGame = parsePgnText(gameItem.pgn, 'Chess.com', detected.id || '');
+    }
+
+    if (gameItem.url) {
+      els.importInput.value = gameItem.url;
+      updateInputTypeBadge();
+    }
+
+    closeUsernameModal();
+    loadParsedGame(parsedGame, { orientation: gameItem.userColor });
+  } catch (err) {
+    console.error('[Penelaah] Gagal memuat game dari riwayat username:', err);
+    els.usernameStatus.textContent = prevStatus;
+    showToast(`Gagal memuat game: ${err.message}`, 'error');
+  } finally {
+    allItems.forEach((el) => {
+      el.disabled = false;
+    });
+    clickedEl.classList.remove('is-loading');
+  }
 }
 
 async function runUsernameSearch(rawUsername) {

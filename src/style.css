@@ -2017,9 +2017,20 @@ textarea {
   transition: background 0.12s, border-color 0.12s;
 }
 
-.user-game-item:hover {
+.user-game-item:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--accent);
+}
+
+.user-game-item:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.user-game-item.is-loading {
+  opacity: 1;
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .ug-main {
