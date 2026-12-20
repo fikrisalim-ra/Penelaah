@@ -393,10 +393,16 @@ export function parsePgnText(pgnText, source = 'PGN', gameId = '') {
       white: {
         name: headers?.White || 'Putih',
         rating: headers?.WhiteElo && headers.WhiteElo !== '?' ? String(headers.WhiteElo) : '',
+        avatarUrl: '',
+        flairUrl: '',
+        flairDescription: '',
       },
       black: {
         name: headers?.Black || 'Hitam',
         rating: headers?.BlackElo && headers.BlackElo !== '?' ? String(headers.BlackElo) : '',
+        avatarUrl: '',
+        flairUrl: '',
+        flairDescription: '',
       },
       result: headers?.Result || '*',
       resultMessage: headers?.Termination || '',
@@ -437,8 +443,8 @@ export function parseFenText(fenText) {
     clocks: null,
     pgn: '',
     meta: {
-      white: { name: 'Putih', rating: '' },
-      black: { name: 'Hitam', rating: '' },
+      white: { name: 'Putih', rating: '', avatarUrl: '', flairUrl: '', flairDescription: '' },
+      black: { name: 'Hitam', rating: '', avatarUrl: '', flairUrl: '', flairDescription: '' },
       result: '*',
       resultMessage: '',
       event: 'Posisi FEN Kustom',

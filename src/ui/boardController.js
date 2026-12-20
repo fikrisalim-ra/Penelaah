@@ -22,9 +22,25 @@ function computeLegalDests(chess) {
 }
 
 /**
+ * Cari koordinat petak Raja (misal "e1") untuk warna tertentu dari instance `chess.js`.
+ */
+function findKingSquare(chess, color) {
+  const grid = chess.board();
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const cell = grid[r][f];
+      if (cell && cell.type === 'k' && cell.color === color) {
+        return cell.square;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Controller wrapper untuk papan interaktif `@lichess-org/chessground`
  * lengkap dengan overlay ikon badge klasifikasi langkah (!!, !, ★, ??, dll)
- * pada pojok kanan atas petak tujuan.
+ * pada pojok kanan atas petak tujuan dan ikon panik (!) pada Raja yang kena skak.
  */
 export class BoardController {
   constructor(mountEl, { onUserMove }) {
@@ -35,6 +51,7 @@ export class BoardController {
 
     this.promoOverlay = document.getElementById('promo-overlay');
     this.badgeLayer = document.getElementById('board-badge-layer');
+    this.alertLayer = document.getElementById('board-alert-layer');
     this._bindPromoDialog();
 
     this.cg = Chessground(mountEl, {
@@ -72,6 +89,7 @@ export class BoardController {
     this._bestArrowShape = null;
     this._hoverArrowShape = null;
     this._activeBadge = null; // { square: string, classification: object }
+    this._kingAlert = null; // { square: string, isMate: boolean }
   }
 
   _bindPromoDialog() {
@@ -121,17 +139,77 @@ export class BoardController {
     this._currentChess = chess;
     const turnColor = chess.turn() === 'w' ? 'white' : 'black';
     const dests = chess.isGameOver() ? new Map() : computeLegalDests(chess);
+    const inCheck = chess.isCheck();
 
     this.cg.set({
       fen: chess.fen(),
       turnColor,
-      check: chess.isCheck(),
+      check: inCheck,
       lastMove: lastMove || undefined,
       movable: {
         color: chess.isGameOver() ? undefined : turnColor,
         dests,
       },
     });
+
+    if (inCheck) {
+      const kingSq = findKingSquare(chess, chess.turn());
+      this._kingAlert = kingSq ? { square: kingSq, isMate: chess.isCheckmate() } : null;
+    } else {
+      this._kingAlert = null;
+    }
+    this._renderKingAlert();
+  }
+
+  /**
+   * Render ikon panik (!) ala meme tepat pada bidak Raja yang sedang kena skak.
+   */
+  _renderKingAlert() {
+    if (!this.alertLayer) return;
+    if (!this._kingAlert) {
+      this.alertLayer.innerHTML = '';
+      return;
+    }
+
+    const { square, isMate } = this._kingAlert;
+    if (!/^[a-h][1-8]$/.test(square)) {
+      this.alertLayer.innerHTML = '';
+      return;
+    }
+
+    const file = square.charCodeAt(0) - 97;
+    const rank = parseInt(square[1], 10) - 1;
+    const col = this.orientation === 'white' ? file : 7 - file;
+    const row = this.orientation === 'white' ? 7 - rank : rank;
+
+    const leftPct = (col / 8) * 100;
+    const topPct = (row / 8) * 100;
+
+    // SVG tanda seru panik (!) ala alert meme lengkap dengan garis kaget di kiri & kanan
+    const panicSvg = isMate
+      ? `<svg viewBox="0 0 40 40" class="king-alert-svg" aria-hidden="true">
+          <circle cx="20" cy="20" r="17" fill="#dc2626" stroke="#0b0f17" stroke-width="3"/>
+          <path d="M13 13l14 14M27 13L13 27" stroke="#fef2f2" stroke-width="4.2" stroke-linecap="round"/>
+        </svg>`
+      : `<svg viewBox="0 0 48 44" class="king-alert-svg" aria-hidden="true">
+          <path d="M8 14L3 8M40 14L45 8M6 23H1M42 23H47" stroke="#facc15" stroke-width="3" stroke-linecap="round"/>
+          <path d="M24 3L35 28H13L24 3Z" fill="none"/>
+          <rect x="19.5" y="4" width="9" height="22" rx="4.5" fill="#ef4444" stroke="#0b0f17" stroke-width="2.6"/>
+          <circle cx="24" cy="34.5" r="4.8" fill="#facc15" stroke="#0b0f17" stroke-width="2.6"/>
+        </svg>`;
+
+    const nearTopEdge = row === 0;
+    this.alertLayer.innerHTML = `
+      <div
+        class="king-check-box ${isMate ? 'is-mate' : 'is-panic'} ${nearTopEdge ? 'near-top' : ''}"
+        style="left:${leftPct}%;top:${topPct}%;"
+        title="${isMate ? 'Skakmat!' : 'Skak! Raja dalam bahaya!'}"
+      >
+        <div class="king-panic-pop">
+          ${panicSvg}
+        </div>
+      </div>
+    `;
   }
 
   /**
@@ -233,6 +311,7 @@ export class BoardController {
     this.orientation = this.orientation === 'white' ? 'black' : 'white';
     this.cg.set({ orientation: this.orientation });
     this._renderMoveBadge();
+    this._renderKingAlert();
     return this.orientation;
   }
 
@@ -240,6 +319,7 @@ export class BoardController {
     this.orientation = orientation === 'black' ? 'black' : 'white';
     this.cg.set({ orientation: this.orientation });
     this._renderMoveBadge();
+    this._renderKingAlert();
   }
 
   redraw() {

@@ -25,6 +25,7 @@ import { MoveListView } from './ui/moveListView.js';
 import { SoundManager } from './ui/soundManager.js';
 
 const AUTO_REVIEW_STORAGE_KEY = 'penelaah_auto_review';
+const WELCOME_STORAGE_KEY = 'penelaah_welcome_seen';
 
 // Contoh cepat untuk modal PGN / FEN (Morphy's Opera Game punya banyak pengorbanan!)
 const SAMPLE_OPERA_PGN = `[Event "A Night at the Opera"]
@@ -62,6 +63,22 @@ function saveAutoReviewPref(enabled) {
   }
 }
 
+function hasSeenWelcome() {
+  try {
+    return localStorage.getItem(WELCOME_STORAGE_KEY) === 'true';
+  } catch {
+    return true;
+  }
+}
+
+function markWelcomeSeen() {
+  try {
+    localStorage.setItem(WELCOME_STORAGE_KEY, 'true');
+  } catch {
+    // Abaikan bila localStorage tidak tersedia
+  }
+}
+
 // ==========================================
 // Application State
 // ==========================================
@@ -73,8 +90,8 @@ const state = {
   clocks: null,
   currentPly: 0,
   meta: {
-    white: { name: 'Putih', rating: '' },
-    black: { name: 'Hitam', rating: '' },
+    white: { name: 'Putih', rating: '', avatarUrl: '', flairUrl: '', flairDescription: '' },
+    black: { name: 'Hitam', rating: '', avatarUrl: '', flairUrl: '', flairDescription: '' },
     result: '*',
     resultMessage: '',
     event: '',
@@ -128,15 +145,21 @@ const els = {
   exploreBanner: document.getElementById('explore-banner'),
   btnExitExplore: document.getElementById('btn-exit-explore'),
 
-  playerTopDot: document.getElementById('player-top-dot'),
+  playerTopAvatar: document.getElementById('player-top-avatar'),
+  playerTopAvatarImg: document.getElementById('player-top-avatar-img'),
+  playerTopAvatarFallback: document.getElementById('player-top-avatar-fallback'),
   playerTopName: document.getElementById('player-top-name'),
+  playerTopFlair: document.getElementById('player-top-flair'),
   playerTopRating: document.getElementById('player-top-rating'),
   playerTopAccuracy: document.getElementById('player-top-accuracy'),
   playerTopResult: document.getElementById('player-top-result'),
   playerTopClock: document.getElementById('player-top-clock'),
 
-  playerBottomDot: document.getElementById('player-bottom-dot'),
+  playerBottomAvatar: document.getElementById('player-bottom-avatar'),
+  playerBottomAvatarImg: document.getElementById('player-bottom-avatar-img'),
+  playerBottomAvatarFallback: document.getElementById('player-bottom-avatar-fallback'),
   playerBottomName: document.getElementById('player-bottom-name'),
+  playerBottomFlair: document.getElementById('player-bottom-flair'),
   playerBottomRating: document.getElementById('player-bottom-rating'),
   playerBottomAccuracy: document.getElementById('player-bottom-accuracy'),
   playerBottomResult: document.getElementById('player-bottom-result'),
@@ -174,9 +197,13 @@ const els = {
   usernameStatus: document.getElementById('username-status'),
   usernameGamesList: document.getElementById('username-games-list'),
 
+  welcomeModal: document.getElementById('welcome-modal'),
+  btnAcceptWelcome: document.getElementById('btn-accept-welcome'),
+
   infoModal: document.getElementById('info-modal'),
   btnCloseInfo: document.getElementById('btn-close-info'),
   btnOkInfo: document.getElementById('btn-ok-info'),
+  btnReopenWelcome: document.getElementById('btn-reopen-welcome'),
 
   toastContainer: document.getElementById('toast-container'),
 };
@@ -281,6 +308,73 @@ function renderClocks(currentTurn) {
   applyClock(els.playerTopClock, topColor);
 }
 
+function renderPlayerAvatarAndFlair(
+  { wrapEl, imgEl, fallbackEl, flairEl },
+  player,
+  color
+) {
+  wrapEl.className = `player-avatar-wrap ${color === 'w' ? 'avatar-white' : 'avatar-black'}`;
+  fallbackEl.textContent = color === 'w' ? '♔' : '♚';
+
+  const avatarUrl = player?.avatarUrl || '';
+  if (avatarUrl) {
+    if (imgEl.dataset.src !== avatarUrl) {
+      imgEl.dataset.src = avatarUrl;
+      imgEl.crossOrigin = 'anonymous';
+      imgEl.classList.add('hidden');
+      fallbackEl.classList.remove('hidden');
+
+      imgEl.onload = () => {
+        if (imgEl.dataset.src === avatarUrl) {
+          imgEl.classList.remove('hidden');
+          fallbackEl.classList.add('hidden');
+        }
+      };
+      imgEl.onerror = () => {
+        if (imgEl.dataset.src === avatarUrl) {
+          imgEl.classList.add('hidden');
+          fallbackEl.classList.remove('hidden');
+        }
+      };
+      imgEl.src = avatarUrl;
+    }
+  } else {
+    delete imgEl.dataset.src;
+    imgEl.removeAttribute('src');
+    imgEl.classList.add('hidden');
+    fallbackEl.classList.remove('hidden');
+  }
+
+  const flairUrl = player?.flairUrl || '';
+  const flairDesc = player?.flairDescription || '';
+  if (flairUrl) {
+    flairEl.title = flairDesc || 'Flair pemain';
+    flairEl.alt = flairDesc || 'Flair';
+    if (flairEl.dataset.src !== flairUrl) {
+      flairEl.dataset.src = flairUrl;
+      flairEl.crossOrigin = 'anonymous';
+      flairEl.classList.add('hidden');
+
+      flairEl.onload = () => {
+        if (flairEl.dataset.src === flairUrl) {
+          flairEl.classList.remove('hidden');
+        }
+      };
+      flairEl.onerror = () => {
+        if (flairEl.dataset.src === flairUrl) {
+          flairEl.classList.add('hidden');
+        }
+      };
+      flairEl.src = flairUrl;
+    }
+  } else {
+    delete flairEl.dataset.src;
+    flairEl.removeAttribute('src');
+    flairEl.title = '';
+    flairEl.classList.add('hidden');
+  }
+}
+
 function renderPlayerBars() {
   const isWhiteBottom = state.orientation === 'white';
   const bottomPlayer = isWhiteBottom ? state.meta.white : state.meta.black;
@@ -289,8 +383,26 @@ function renderPlayerBars() {
   const bottomColor = isWhiteBottom ? 'w' : 'b';
   const topColor = isWhiteBottom ? 'b' : 'w';
 
-  els.playerBottomDot.className = `player-color-dot ${bottomColor === 'w' ? 'dot-white' : 'dot-black'}`;
-  els.playerTopDot.className = `player-color-dot ${topColor === 'w' ? 'dot-white' : 'dot-black'}`;
+  renderPlayerAvatarAndFlair(
+    {
+      wrapEl: els.playerBottomAvatar,
+      imgEl: els.playerBottomAvatarImg,
+      fallbackEl: els.playerBottomAvatarFallback,
+      flairEl: els.playerBottomFlair,
+    },
+    bottomPlayer,
+    bottomColor
+  );
+  renderPlayerAvatarAndFlair(
+    {
+      wrapEl: els.playerTopAvatar,
+      imgEl: els.playerTopAvatarImg,
+      fallbackEl: els.playerTopAvatarFallback,
+      flairEl: els.playerTopFlair,
+    },
+    topPlayer,
+    topColor
+  );
 
   els.playerBottomName.textContent = bottomPlayer.name || (bottomColor === 'w' ? 'Putih' : 'Hitam');
   els.playerBottomRating.textContent = bottomPlayer.rating ? `(${bottomPlayer.rating})` : '';
@@ -651,8 +763,8 @@ function resetBoard() {
   state.reviewData = null;
   state.pendingAutoReview = false;
   state.meta = {
-    white: { name: 'Putih', rating: '' },
-    black: { name: 'Hitam', rating: '' },
+    white: { name: 'Putih', rating: '', avatarUrl: '', flairUrl: '', flairDescription: '' },
+    black: { name: 'Hitam', rating: '', avatarUrl: '', flairUrl: '', flairDescription: '' },
     result: '*',
     resultMessage: '',
     event: '',
@@ -829,6 +941,15 @@ function openInfoModal() {
 
 function closeInfoModal() {
   els.infoModal.classList.add('hidden');
+}
+
+function openWelcomeModal() {
+  els.welcomeModal.classList.remove('hidden');
+}
+
+function closeWelcomeModal() {
+  els.welcomeModal.classList.add('hidden');
+  markWelcomeSeen();
 }
 
 // Quick Import via Username Chess.com + History Chips
@@ -1014,12 +1135,21 @@ function bindEvents() {
     runUsernameSearch(els.usernameInput.value);
   });
 
-  // Modal Info (?)
+  // Modal Info (?) & Welcome Disclaimer
   els.btnOpenInfo.addEventListener('click', openInfoModal);
   els.btnCloseInfo.addEventListener('click', closeInfoModal);
   els.btnOkInfo.addEventListener('click', closeInfoModal);
   els.infoModal.addEventListener('click', (e) => {
     if (e.target === els.infoModal) closeInfoModal();
+  });
+  els.btnReopenWelcome.addEventListener('click', () => {
+    closeInfoModal();
+    openWelcomeModal();
+  });
+
+  els.btnAcceptWelcome.addEventListener('click', closeWelcomeModal);
+  els.welcomeModal.addEventListener('click', (e) => {
+    if (e.target === els.welcomeModal) closeWelcomeModal();
   });
 
   // Board Controls
@@ -1091,6 +1221,10 @@ function bindEvents() {
   // Keyboard Navigation
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (!els.welcomeModal.classList.contains('hidden')) {
+        closeWelcomeModal();
+        return;
+      }
       if (!els.pgnModal.classList.contains('hidden')) {
         closePgnModal();
         return;
@@ -1154,6 +1288,11 @@ async function boot() {
   moveListView.renderGameMetadata('Board', state.meta, 0);
   renderPlayerBars();
   renderCurrentPosition();
+
+  // Tampilkan pop-up Welcome & Performance Disclaimer hanya pada kunjungan pertama
+  if (!hasSeenWelcome()) {
+    openWelcomeModal();
+  }
 
   try {
     const info = await engine.init();

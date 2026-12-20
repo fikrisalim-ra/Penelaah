@@ -105,6 +105,25 @@ export function replayChessComMoves(moveList, initialFen) {
   return { chess, moves: legalMoves, startFen };
 }
 
+const CHESSCOM_IMAGE_PROXY_BASE = 'https://penelaah.fikrisalim-ra.workers.dev/?img=';
+
+/**
+ * Bungkus URL gambar eksternal (PFP / Flair Chess.com) melalui image proxy Cloudflare Worker
+ * agar lolos kebijakan COEP / coi-serviceworker di GitHub Pages.
+ */
+export function buildProxiedImageUrl(rawUrl) {
+  const clean = sanitizeMetaText(rawUrl);
+  if (!clean) return '';
+  let normalized = clean;
+  if (normalized.startsWith('//')) {
+    normalized = `https:${normalized}`;
+  }
+  if (!/^https?:\/\//i.test(normalized)) {
+    return '';
+  }
+  return `${CHESSCOM_IMAGE_PROXY_BASE}${encodeURIComponent(normalized)}`;
+}
+
 /**
  * Bersihkan nilai teks ECO/Opening dari potensi "undefined", "null", atau "?".
  */
@@ -262,6 +281,17 @@ export function parseChessComPayload(payload, gameId) {
   const whiteRating = pgnHeaders.WhiteElo || whiteObj?.rating || null;
   const blackRating = pgnHeaders.BlackElo || blackObj?.rating || null;
 
+  const extractPlayerVisuals = (playerObj) => ({
+    avatarUrl: buildProxiedImageUrl(playerObj?.avatarUrl || playerObj?.avatar),
+    flairUrl: buildProxiedImageUrl(playerObj?.flair?.images?.png),
+    flairDescription: sanitizeMetaText(
+      playerObj?.flair?.description || playerObj?.flair?.name
+    ),
+  });
+
+  const whiteVisuals = extractPlayerVisuals(whiteObj);
+  const blackVisuals = extractPlayerVisuals(blackObj);
+
   // Tentukan hasil pertandingan (1-0, 0-1, 1/2-1/2, *)
   let result = pgnHeaders.Result || '*';
   if (result === '*' && game.colorOfWinner) {
@@ -325,8 +355,16 @@ export function parseChessComPayload(payload, gameId) {
     clocks,
     pgn: chess.pgn(),
     meta: {
-      white: { name: String(whiteName), rating: whiteRating ? String(whiteRating) : '' },
-      black: { name: String(blackName), rating: blackRating ? String(blackRating) : '' },
+      white: {
+        name: String(whiteName),
+        rating: whiteRating ? String(whiteRating) : '',
+        ...whiteVisuals,
+      },
+      black: {
+        name: String(blackName),
+        rating: blackRating ? String(blackRating) : '',
+        ...blackVisuals,
+      },
       result,
       resultMessage: game.resultMessage || pgnHeaders.Termination || '',
       event: pgnHeaders.Event || 'Chess.com Game',

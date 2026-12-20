@@ -96,22 +96,19 @@ textarea {
   flex-shrink: 0;
 }
 
-.brand-icon {
+.brand-logo {
   width: 30px;
   height: 30px;
   border-radius: 8px;
-  background: linear-gradient(135deg, #10b981, #047857);
-  display: grid;
-  place-items: center;
-  font-size: 17px;
-  color: #fff;
-  box-shadow: 0 3px 10px rgba(16, 185, 129, 0.28);
+  object-fit: cover;
+  display: block;
+  box-shadow: 0 3px 10px rgba(16, 185, 129, 0.25);
 }
 
 .brand-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
 
 .brand h1 {
@@ -131,6 +128,38 @@ textarea {
   background: var(--accent-soft);
   color: var(--accent);
   border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.pelab-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 4px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  transition: border-color 0.15s, background 0.15s, color 0.15s, transform 0.1s;
+}
+
+.pelab-link:hover {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  transform: translateY(-0.5px);
+}
+
+.pelab-link-icon {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.9);
+  padding: 1px;
 }
 
 /* Compact Import Bar */
@@ -420,9 +449,9 @@ textarea {
   width: calc(var(--eval-w) + 8px + var(--board-size));
 }
 
-/* Player Bars + Clock */
+/* Player Bars + Avatar (24x24) + Flair (16x16) + Clock */
 .player-card {
-  height: 34px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -439,6 +468,50 @@ textarea {
   align-items: center;
   gap: 7px;
   min-width: 0;
+}
+
+.player-avatar-wrap {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+}
+
+.player-avatar-wrap.avatar-white {
+  background: linear-gradient(135deg, #f8fafc, #cbd5e1);
+  color: #0f172a;
+}
+
+.player-avatar-wrap.avatar-black {
+  background: linear-gradient(135deg, #334155, #0f172a);
+  color: #e2e8f0;
+}
+
+.player-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.player-avatar-fallback {
+  font-size: 14px;
+  line-height: 1;
+  user-select: none;
+}
+
+.player-flair {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
 }
 
 .player-color-dot {
@@ -582,19 +655,25 @@ textarea {
 .eval-bar.flipped .eval-label-top { color: #0f172a; }
 .eval-bar.flipped .eval-label-bottom { color: #e2e8f0; }
 
-/* Board Frame (Strict 1:1 Square) */
+/* Board Frame (Strict 1:1 Square; overflow visible agar badge & panic ! tidak terpotong tepi) */
 .board-frame {
   position: relative;
   width: var(--board-size);
   height: var(--board-size);
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow: visible;
   box-shadow: var(--shadow-lg);
   border: 1px solid var(--border-subtle);
 }
 
-.chessboard-mount,
+.chessboard-mount {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+}
+
 .cg-wrap {
   width: 100%;
   height: 100%;
@@ -639,6 +718,81 @@ textarea {
   to { opacity: 1; scale: 1; }
 }
 
+/* Panic Check Alert (!) Overlay pada Bidak Raja */
+.board-alert-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 13;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.king-check-box {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+.king-check-box.is-panic::before {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 5px;
+  border: 2px solid rgba(239, 68, 68, 0.85);
+  box-shadow: inset 0 0 12px rgba(239, 68, 68, 0.45), 0 0 10px rgba(239, 68, 68, 0.4);
+  animation: checkAuraPulse 1.1s ease-in-out infinite;
+}
+
+.king-panic-pop {
+  position: relative;
+  width: 34px;
+  height: 32px;
+  transform: translateY(-48%);
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.65));
+  animation: kingPanicPop 0.42s cubic-bezier(0.22, 1.4, 0.36, 1) forwards,
+             kingPanicShake 0.48s ease-in-out 0.35s 2;
+}
+
+.king-check-box.near-top .king-panic-pop {
+  transform: translate(34%, -6%);
+}
+
+.king-check-box.is-mate .king-panic-pop {
+  width: 28px;
+  height: 28px;
+  transform: translate(45%, -15%);
+  animation: badgePop 0.22s ease-out forwards;
+}
+
+.king-alert-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@keyframes kingPanicPop {
+  0% { opacity: 0; scale: 0.3; }
+  70% { opacity: 1; scale: 1.18; }
+  100% { opacity: 1; scale: 1; }
+}
+
+@keyframes kingPanicShake {
+  0%, 100% { rotate: 0deg; }
+  20% { rotate: -10deg; }
+  45% { rotate: 10deg; }
+  70% { rotate: -6deg; }
+  85% { rotate: 5deg; }
+}
+
+@keyframes checkAuraPulse {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.38; }
+}
+
 /* Tema papan slate-modern (SVG 100% inline, zero broken asset) */
 .cg-wrap cg-board {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%236c8299'/%3E%3Cpath d='M0 0h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 1h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 2h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 3h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 4h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 5h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7zM0 6h1v1H0zm2 0h1v1H2zm2 0h1v1H4zm2 0h1v1H6zM1 7h1v1H1zm2 0h1v1H3zm2 0h1v1H5zm2 0h1v1H7z' fill='%23d8e1e9'/%3E%3C/svg%3E") !important;
@@ -665,6 +819,7 @@ textarea {
   position: absolute;
   inset: 0;
   z-index: 25;
+  border-radius: inherit;
   background: rgba(11, 15, 23, 0.72);
   backdrop-filter: blur(4px);
   display: grid;
@@ -1602,6 +1757,154 @@ textarea {
 
 .history-chip-del:hover {
   color: var(--danger);
+}
+
+/* Welcome & Performance Disclaimer Modal + PE-Lab Promo Card */
+.modal-card-welcome {
+  max-width: 560px;
+}
+
+.welcome-header {
+  padding: 15px 18px;
+}
+
+.welcome-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.welcome-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  object-fit: cover;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28);
+  flex-shrink: 0;
+}
+
+.welcome-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.welcome-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.welcome-points {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.welcome-point {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.welcome-point-warn {
+  background: rgba(250, 204, 21, 0.08);
+  border-color: rgba(250, 204, 21, 0.28);
+}
+
+.wp-icon {
+  font-size: 16px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+
+.welcome-point strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+}
+
+.welcome-point p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.welcome-footer {
+  justify-content: flex-end;
+}
+
+.info-mini-logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.info-modal-footer {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.pelab-promo-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(30, 41, 59, 0.85));
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.15s, background 0.15s, transform 0.12s;
+}
+
+.pelab-promo-card:hover {
+  border-color: var(--accent);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(30, 41, 59, 0.95));
+  transform: translateY(-1px);
+}
+
+.pelab-promo-img {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 3px;
+  flex-shrink: 0;
+}
+
+.pelab-promo-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pelab-promo-text strong {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.pelab-promo-text span {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.pelab-promo-arrow {
+  margin-left: auto;
+  font-size: 15px;
+  color: var(--accent);
+  font-weight: 700;
 }
 
 /* Modal Info / Panduan PE-Lab */

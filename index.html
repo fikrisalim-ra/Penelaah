@@ -10,7 +10,8 @@
       name="description"
       content="Penelaah adalah aplikasi web analisis catur 100% client-side berbasis Stockfish WASM dari seri PE-Lab. Impor langsung dari Chess.com, Lichess, PGN, atau FEN."
     />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="icon" type="image/png" href="./asset/Penelaah-100px.png" />
+    <link rel="apple-touch-icon" href="./asset/Penelaah-100px.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -24,10 +25,31 @@
       <!-- Compact Topbar -->
       <header class="topbar">
         <div class="brand">
-          <div class="brand-icon" aria-hidden="true">♞</div>
+          <img
+            src="./asset/Penelaah-hd.png"
+            alt="Logo Penelaah"
+            class="brand-logo"
+            width="30"
+            height="30"
+          />
           <div class="brand-title-row">
             <h1>Penelaah</h1>
-            <span class="badge-pelab">PE-Lab</span>
+            <a
+              href="https://fikrisalim-ra.github.io/PE-LAB/"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="pelab-link"
+              title="Lihat proyek eksperimen PE-Lab lainnya"
+            >
+              <img
+                src="./asset/Mornye_PE-Lab.avif"
+                alt="PE-Lab"
+                class="pelab-link-icon"
+                width="15"
+                height="15"
+              />
+              <span>PE-Lab</span>
+            </a>
           </div>
         </div>
 
@@ -76,11 +98,15 @@
         <!-- Left/Center Column: Centered 1:1 Board + Eval Bar + Player Bars + Controls -->
         <section class="board-column">
           <div class="board-inner">
-            <!-- Top Player Bar -->
+            <!-- Top Player Bar (PFP 24x24 + Nama + Flair 16x16 + Rating + Clock) -->
             <div id="player-top" class="player-card">
               <div class="player-left">
-                <span class="player-color-dot dot-black" id="player-top-dot"></span>
+                <div id="player-top-avatar" class="player-avatar-wrap avatar-black" aria-hidden="true">
+                  <img id="player-top-avatar-img" class="player-avatar-img hidden" crossorigin="anonymous" referrerpolicy="no-referrer" alt="" />
+                  <span id="player-top-avatar-fallback" class="player-avatar-fallback">♚</span>
+                </div>
                 <span class="player-name" id="player-top-name">Hitam</span>
+                <img id="player-top-flair" class="player-flair hidden" crossorigin="anonymous" referrerpolicy="no-referrer" alt="" width="16" height="16" />
                 <span class="player-rating" id="player-top-rating"></span>
               </div>
               <div class="player-right">
@@ -102,6 +128,8 @@
                 <div id="chessboard" class="chessboard-mount"></div>
                 <!-- Overlay Badge Klasifikasi pada Pojok Kanan Atas Petak Tujuan -->
                 <div id="board-badge-layer" class="board-badge-layer" aria-hidden="true"></div>
+                <!-- Overlay Ikon Panik (!) pada Bidak Raja saat Kena Check -->
+                <div id="board-alert-layer" class="board-alert-layer" aria-hidden="true"></div>
                 <!-- Promotion Picker Overlay -->
                 <div id="promo-overlay" class="promo-overlay hidden" role="dialog" aria-label="Pilih bidak promosi">
                   <div class="promo-dialog">
@@ -117,11 +145,15 @@
               </div>
             </div>
 
-            <!-- Bottom Player Bar -->
+            <!-- Bottom Player Bar (PFP 24x24 + Nama + Flair 16x16 + Rating + Clock) -->
             <div id="player-bottom" class="player-card">
               <div class="player-left">
-                <span class="player-color-dot dot-white" id="player-bottom-dot"></span>
+                <div id="player-bottom-avatar" class="player-avatar-wrap avatar-white" aria-hidden="true">
+                  <img id="player-bottom-avatar-img" class="player-avatar-img hidden" crossorigin="anonymous" referrerpolicy="no-referrer" alt="" />
+                  <span id="player-bottom-avatar-fallback" class="player-avatar-fallback">♔</span>
+                </div>
                 <span class="player-name" id="player-bottom-name">Putih</span>
+                <img id="player-bottom-flair" class="player-flair hidden" crossorigin="anonymous" referrerpolicy="no-referrer" alt="" width="16" height="16" />
                 <span class="player-rating" id="player-bottom-rating"></span>
               </div>
               <div class="player-right">
@@ -296,6 +328,75 @@
       </main>
     </div>
 
+    <!-- Modal Welcome & Performance Disclaimer (Kunjungan Pertama) -->
+    <div id="welcome-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-modal-title">
+      <div class="modal-card modal-card-welcome">
+        <div class="modal-header welcome-header">
+          <div class="welcome-brand">
+            <img src="./asset/Penelaah-hd.png" alt="Logo Penelaah" class="welcome-logo" width="40" height="40" />
+            <div>
+              <div class="brand-title-row">
+                <h3 id="welcome-modal-title">Selamat Datang di Penelaah</h3>
+                <span class="badge-pelab">PE-Lab</span>
+              </div>
+              <p class="welcome-sub">Web analisis catur gratis, cepat, dan tanpa batas review.</p>
+            </div>
+          </div>
+        </div>
+        <div class="modal-body welcome-body">
+          <div class="welcome-points">
+            <div class="welcome-point">
+              <span class="wp-icon">🔒</span>
+              <div>
+                <strong>100% Client-Side di Browser Kamu</strong>
+                <p>Seluruh proses evaluasi berjalan lokal di perangkatmu tanpa server backend. Tidak ada antrean server dan data game tetap privat.</p>
+              </div>
+            </div>
+            <div class="welcome-point">
+              <span class="wp-icon">⚡</span>
+              <div>
+                <strong>Engine Stockfish 19 Multi-Threaded WASM</strong>
+                <p>Memanfaatkan langsung beberapa core CPU perangkatmu melalui WebAssembly agar analisis tajam dan super cepat.</p>
+              </div>
+            </div>
+            <div class="welcome-point welcome-point-warn">
+              <span class="wp-icon">💻</span>
+              <div>
+                <strong>Catatan Performa CPU &amp; RAM</strong>
+                <p>Saat analisis berjalan (terutama <em>Auto-Analisis</em> atau Depth tinggi seperti D14/D16), penggunaan CPU &amp; RAM akan melonjak sementara — wajar jika browser (seperti Chrome) memunculkan notifikasi performa atau kipas laptop berputar lebih kencang.</p>
+              </div>
+            </div>
+            <div class="welcome-point">
+              <span class="wp-icon">💡</span>
+              <div>
+                <strong>Tips Biar Lebih Ringan</strong>
+                <p>Kamu bisa mematikan centang <strong>Auto</strong> di panel Review atau menggunakan <strong>D12</strong> kalau ingin konsumsi daya lebih hemat dan adem.</p>
+              </div>
+            </div>
+          </div>
+
+          <a
+            href="https://fikrisalim-ra.github.io/PE-LAB/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="pelab-promo-card"
+          >
+            <img src="./asset/Mornye_PE-Lab.avif" alt="Logo PE-Lab" class="pelab-promo-img" width="32" height="32" />
+            <div class="pelab-promo-text">
+              <strong>Bagian dari ekosistem PE-Lab</strong>
+              <span>Jelajahi proyek web eksperimen lainnya di fikrisalim-ra.github.io/PE-LAB</span>
+            </div>
+            <span class="pelab-promo-arrow">↗</span>
+          </a>
+        </div>
+        <div class="modal-footer welcome-footer">
+          <button type="button" id="btn-accept-welcome" class="btn btn-primary">
+            Mengerti, Mulai Analisis
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Modal Paste PGN / FEN Manual -->
     <div id="pgn-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-card">
@@ -362,6 +463,7 @@
       <div class="modal-card modal-card-wide">
         <div class="modal-header">
           <div class="brand-title-row">
+            <img src="./asset/Penelaah-hd.png" alt="Penelaah" class="info-mini-logo" width="22" height="22" />
             <h3 id="info-modal-title">Panduan Penelaah</h3>
             <span class="badge-pelab">PE-Lab</span>
           </div>
@@ -369,11 +471,11 @@
         </div>
         <div class="modal-body info-modal-body">
           <p class="modal-desc">
-            <strong>Penelaah</strong> berjalan 100% di browser kamu (client-side) menggunakan Stockfish 19 WASM tanpa server backend.
+            <strong>Penelaah</strong> berjalan 100% di browser kamu (client-side) menggunakan Stockfish 19 Multi-Threaded WASM tanpa server backend.
           </p>
 
           <div class="info-section">
-            <h4>1. Pilihan Depth & Auto-Analisis</h4>
+            <h4>1. Pilihan Depth &amp; Auto-Analisis</h4>
             <div class="info-depth-grid">
               <div class="info-depth-box">
                 <strong class="mono">D12 · Cepat</strong>
@@ -439,8 +541,23 @@
               <span><kbd>Esc</kbd> Tutup modal</span>
             </div>
           </div>
+
+          <a
+            href="https://fikrisalim-ra.github.io/PE-LAB/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="pelab-promo-card"
+          >
+            <img src="./asset/Mornye_PE-Lab.avif" alt="Logo PE-Lab" class="pelab-promo-img" width="32" height="32" />
+            <div class="pelab-promo-text">
+              <strong>Eksperimen Lain di PE-Lab</strong>
+              <span>Lihat koleksi web tool eksperimen lainnya di fikrisalim-ra.github.io/PE-LAB</span>
+            </div>
+            <span class="pelab-promo-arrow">↗</span>
+          </a>
         </div>
-        <div class="modal-footer">
+        <div class="modal-footer info-modal-footer">
+          <button type="button" id="btn-reopen-welcome" class="btn btn-ghost btn-xs">Catatan Performa</button>
           <button type="button" id="btn-ok-info" class="btn btn-primary btn-sm">Mengerti</button>
         </div>
       </div>
