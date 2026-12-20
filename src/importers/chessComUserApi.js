@@ -1,9 +1,12 @@
 /**
  * Quick Import Game Terbaru via Chess.com Public API:
  * `https://api.chess.com/pub/player/{username}/games/archives`
+ * Dilengkapi penyimpanan daftar riwayat username di `localStorage`.
  */
 
 const USERNAME_STORAGE_KEY = 'penelaah_chesscom_username';
+const USERNAME_HISTORY_KEY = 'penelaah_chesscom_history';
+const MAX_HISTORY_ITEMS = 8;
 const PUB_API_BASE = 'https://api.chess.com/pub/player';
 
 export function getSavedChessComUsername() {
@@ -14,14 +17,48 @@ export function getSavedChessComUsername() {
   }
 }
 
+export function getChessComUsernameHistory() {
+  try {
+    const raw = localStorage.getItem(USERNAME_HISTORY_KEY);
+    let list = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(list)) list = [];
+    list = list.filter((u) => typeof u === 'string' && u.trim().length > 0);
+
+    // Migrasi dari key tunggal lama bila history masih kosong
+    if (list.length === 0) {
+      const single = getSavedChessComUsername();
+      if (single) list = [single];
+    }
+    return list.slice(0, MAX_HISTORY_ITEMS);
+  } catch {
+    return [];
+  }
+}
+
 export function saveChessComUsername(username) {
   try {
     const clean = (username || '').trim();
-    if (clean) {
-      localStorage.setItem(USERNAME_STORAGE_KEY, clean);
-    }
+    if (!clean) return;
+    localStorage.setItem(USERNAME_STORAGE_KEY, clean);
+
+    const existing = getChessComUsernameHistory().filter(
+      (u) => u.toLowerCase() !== clean.toLowerCase()
+    );
+    const updated = [clean, ...existing].slice(0, MAX_HISTORY_ITEMS);
+    localStorage.setItem(USERNAME_HISTORY_KEY, JSON.stringify(updated));
   } catch {
     // Abaikan jika localStorage tidak tersedia
+  }
+}
+
+export function removeChessComUsernameFromHistory(username) {
+  try {
+    const target = (username || '').trim().toLowerCase();
+    const updated = getChessComUsernameHistory().filter((u) => u.toLowerCase() !== target);
+    localStorage.setItem(USERNAME_HISTORY_KEY, JSON.stringify(updated));
+    return updated;
+  } catch {
+    return [];
   }
 }
 
@@ -37,9 +74,16 @@ function normalizeResultForUser(game, usernameLower) {
     outcome = 'win';
     outcomeLabel = 'Menang';
   } else if (
-    ['checkmated', 'resigned', 'timeout', 'abandoned', 'lose', 'kingofthehill', 'threecheck', 'bughousepartnerlose'].includes(
-      res
-    )
+    [
+      'checkmated',
+      'resigned',
+      'timeout',
+      'abandoned',
+      'lose',
+      'kingofthehill',
+      'threecheck',
+      'bughousepartnerlose',
+    ].includes(res)
   ) {
     outcome = 'loss';
     outcomeLabel = 'Kalah';
@@ -75,7 +119,7 @@ function formatTimeClassLabel(timeClass, timeControl) {
   const cls = map[String(timeClass || '').toLowerCase()] || timeClass || 'Live';
   if (!timeControl) return cls;
   const tcStr = String(timeControl);
-  if (tcStr.includes('/')) return `${cls}`;
+  if (tcStr.includes('/')) return cls;
   const [baseStr, incStr] = tcStr.split('+');
   const baseSec = Number(baseStr);
   if (Number.isNaN(baseSec)) return cls;
@@ -85,11 +129,7 @@ function formatTimeClassLabel(timeClass, timeControl) {
 }
 
 /**
- * Ambil 10–15 game catur standar terakhir milik username Chess.com.
- *
- * @param {string} rawUsername
- * @param {number} [limit=15]
- * @returns {Promise<{ username: string, games: Array<object> }>}
+ * Ambil hingga 15 game catur standar terakhir milik username Chess.com.
  */
 export async function fetchRecentChessComGames(rawUsername, limit = 15) {
   const clean = (rawUsername || '').trim();
@@ -125,7 +165,6 @@ export async function fetchRecentChessComGames(rawUsername, limit = 15) {
     throw new Error(`Belum ada riwayat pertandingan publik untuk "${clean}".`);
   }
 
-  // Ambil dari bulan terbaru, mundur hingga maksimal 3 arsip agar terkumpul `limit` game standar
   const collected = [];
   const maxMonthsToScan = Math.min(3, archiveUrls.length);
 
@@ -137,7 +176,6 @@ export async function fetchRecentChessComGames(rawUsername, limit = 15) {
     const monthJson = await monthRes.json();
     const games = Array.isArray(monthJson?.games) ? monthJson.games : [];
 
-    // Filter catur standar yang memiliki PGN lalu urutkan terbaru dulu
     const standardGames = games
       .filter((g) => g && g.pgn && (!g.rules || g.rules === 'chess'))
       .sort((a, b) => (b.end_time || 0) - (a.end_time || 0));

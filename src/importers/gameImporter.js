@@ -1,8 +1,70 @@
 import { Chess } from 'chess.js';
-import { cleanEcoUrlToOpening, parseChessComPayload } from './chessComDecoder.js';
+import {
+  cleanEcoUrlToOpening,
+  parseChessComPayload,
+  sanitizeMetaText,
+} from './chessComDecoder.js';
 
 const CHESSCOM_PROXY_BASE = 'https://penelaah.fikrisalim-ra.workers.dev/';
 const STANDARD_START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+/**
+ * Kamus kode ECO umum agar kode ECO seperti "B01" tanpa header [Opening]
+ * tetap tampil dengan nama pembukaan yang benar dan tidak pernah "Undefined".
+ */
+const ECO_CODE_NAMES = {
+  A00: 'Pembukaan Tidak Standar',
+  A01: "Nimzowitsch-Larsen Attack",
+  A02: "Bird's Opening",
+  A04: 'Réti Opening',
+  A06: 'Réti Opening',
+  A10: 'English Opening',
+  A40: "Queen's Pawn Opening",
+  A45: 'Indian Game / London System',
+  B00: "King's Pawn Opening",
+  B01: 'Scandinavian Defense',
+  B02: "Alekhine's Defense",
+  B06: 'Modern Defense',
+  B07: 'Pirc Defense',
+  B10: 'Caro-Kann Defense',
+  B12: 'Caro-Kann Defense',
+  B20: 'Sicilian Defense',
+  B21: 'Sicilian Defense: Smith-Morra / McDonnell',
+  B22: 'Sicilian Defense: Alapin',
+  B23: 'Sicilian Defense: Closed',
+  B30: 'Sicilian Defense: Old Sicilian',
+  B32: 'Sicilian Defense: Open',
+  B50: 'Sicilian Defense',
+  B90: 'Sicilian Defense: Najdorf',
+  C00: 'French Defense',
+  C01: 'French Defense: Exchange',
+  C02: 'French Defense: Advance',
+  C20: "King's Pawn Game",
+  C23: "Bishop's Opening",
+  C25: 'Vienna Game',
+  C30: "King's Gambit",
+  C40: "King's Knight Opening",
+  C41: 'Philidor Defense',
+  C42: "Petrov's Defense",
+  C44: 'Scotch Game',
+  C45: 'Scotch Game',
+  C46: 'Three Knights Game',
+  C47: 'Four Knights Game',
+  C50: 'Italian Game',
+  C53: 'Italian Game: Giuoco Piano',
+  C55: 'Italian Game: Two Knights Defense',
+  C60: 'Ruy Lopez',
+  C65: 'Ruy Lopez: Berlin Defense',
+  D00: "Queen's Pawn Game",
+  D02: 'London System',
+  D06: "Queen's Gambit",
+  D10: 'Slav Defense',
+  D20: "Queen's Gambit Accepted",
+  D30: "Queen's Gambit Declined",
+  E00: 'Catalan / Indian Defense',
+  E20: 'Nimzo-Indian Defense',
+  E60: "King's Indian Defense",
+};
 
 /**
  * Kamus pembukaan populer fallback untuk PGN manual yang tidak menyertakan header [ECO]/[Opening].
@@ -13,12 +75,14 @@ const COMMON_OPENINGS = [
   ['e4 e5 Nf3 Nc6 Bc4 Nf6', 'C55', 'Italian Game: Two Knights Defense'],
   ['e4 e5 Nf3 Nc6 Bc4', 'C50', 'Italian Game'],
   ['e4 e5 Nf3 Nc6 d4', 'C44', 'Scotch Game'],
+  ['e4 e5 Nf3 Nc6 Nc3 Nf6', 'C47', 'Four Knights Game'],
   ['e4 e5 Nf3 Nf6', 'C42', "Petrov's Defense"],
   ['e4 e5 Nf3 d6', 'C41', 'Philidor Defense'],
   ['e4 e5 f4', 'C30', "King's Gambit"],
   ['e4 e5 Nc3', 'C25', 'Vienna Game'],
   ['e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6', 'B90', 'Sicilian Defense: Najdorf'],
   ['e4 c5 Nf3 Nc6 d4', 'B32', 'Sicilian Defense: Open'],
+  ['e4 c5 c3', 'B22', 'Sicilian Defense: Alapin'],
   ['e4 c5', 'B20', 'Sicilian Defense'],
   ['e4 e6', 'C00', 'French Defense'],
   ['e4 c6', 'B10', 'Caro-Kann Defense'],
@@ -29,13 +93,26 @@ const COMMON_OPENINGS = [
   ['d4 d5 c4 dxc4', 'D20', "Queen's Gambit Accepted"],
   ['d4 d5 c4 c6', 'D10', 'Slav Defense'],
   ['d4 d5 c4', 'D06', "Queen's Gambit"],
-  ['d4 d5 Bf4', 'D00', 'London System'],
+  ['d4 d5 Bf4', 'D02', 'London System'],
   ['d4 Nf6 c4 g6 Nc3 Bg7', 'E60', "King's Indian Defense"],
   ['d4 Nf6 c4 e6 Nc3 Bb4', 'E20', 'Nimzo-Indian Defense'],
   ['d4 Nf6 Bf4', 'A45', 'London System'],
   ['c4', 'A10', 'English Opening'],
   ['Nf3', 'A04', 'Réti Opening'],
 ];
+
+/**
+ * Lookup nama pembukaan dari kode ECO (misal B01 -> Scandinavian Defense).
+ */
+export function lookupEcoCodeName(ecoCode) {
+  const clean = sanitizeMetaText(ecoCode).toUpperCase();
+  if (!clean) return '';
+  if (ECO_CODE_NAMES[clean]) return ECO_CODE_NAMES[clean];
+  // Fallback berdasarkan grup huruf/puluhan terdekat bila kode ECO spesifik belum ada
+  const groupPrefix = `${clean.slice(0, 2)}0`;
+  if (ECO_CODE_NAMES[groupPrefix]) return ECO_CODE_NAMES[groupPrefix];
+  return '';
+}
 
 /**
  * Deteksi pembukaan fallback dari daftar langkah SAN jika header ECO/Opening kosong.
@@ -125,12 +202,27 @@ export function formatClockSeconds(seconds) {
 
 /**
  * Format label ECO + nama pembukaan secara ringkas, misal `B01 · Scandinavian Defense`.
+ * Dijamin tidak pernah menghasilkan kata "Undefined" — menggunakan kamus ECO atau
+ * fallback "Pembukaan Tidak Standar" bila nama pembukaan tidak ditemukan.
  */
-export function formatEcoOpening(eco, opening) {
-  const cleanEco = (eco || '').trim();
-  const cleanOpening = (opening || '').trim();
-  if (cleanEco && cleanOpening) return `${cleanEco} · ${cleanOpening}`;
-  return cleanOpening || cleanEco || '';
+export function formatEcoOpening(eco, opening, hasMoves = false) {
+  const cleanEco = sanitizeMetaText(eco);
+  let cleanOpening = sanitizeMetaText(opening);
+
+  if (!cleanOpening && cleanEco) {
+    cleanOpening = lookupEcoCodeName(cleanEco);
+  }
+
+  if (cleanEco && cleanOpening) {
+    return `${cleanEco} · ${cleanOpening}`;
+  }
+  if (cleanEco && !cleanOpening) {
+    return `${cleanEco} · Pembukaan Tidak Standar`;
+  }
+  if (cleanOpening) {
+    return cleanOpening;
+  }
+  return hasMoves ? 'Pembukaan Tidak Standar' : '';
 }
 
 function formatTimeControlLabel(tc) {
@@ -214,10 +306,10 @@ async function importFromChessCom(gameId) {
   }
 
   const parsed = parseChessComPayload(data, gameId);
-  if (!parsed.meta.eco && !parsed.meta.opening) {
-    const fallback = detectOpeningFromMoves(parsed.moves);
-    parsed.meta.eco = fallback.eco;
-    parsed.meta.opening = fallback.opening;
+  const fallback = detectOpeningFromMoves(parsed.moves);
+  if (!parsed.meta.eco) parsed.meta.eco = fallback.eco;
+  if (!parsed.meta.opening) {
+    parsed.meta.opening = lookupEcoCodeName(parsed.meta.eco) || fallback.opening;
   }
   return parsed;
 }
@@ -280,13 +372,13 @@ export function parsePgnText(pgnText, source = 'PGN', gameId = '') {
     startFen = chess.fen();
   }
 
-  let eco = headers?.ECO || '';
-  let opening = headers?.Opening || cleanEcoUrlToOpening(headers?.ECOUrl || '');
-  if (!eco && !opening) {
-    const fallback = detectOpeningFromMoves(moves);
-    eco = fallback.eco;
-    opening = fallback.opening;
-  }
+  const fallback = detectOpeningFromMoves(moves);
+  let eco = sanitizeMetaText(headers?.ECO) || fallback.eco;
+  let opening =
+    sanitizeMetaText(headers?.Opening) ||
+    cleanEcoUrlToOpening(headers?.ECOUrl || '') ||
+    lookupEcoCodeName(eco) ||
+    fallback.opening;
 
   const clocks = parsePgnClocks(pgnText, moves, headers?.TimeControl || '');
 

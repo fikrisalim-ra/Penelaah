@@ -167,7 +167,7 @@ export class MoveListView {
    * Tampilkan info ECO ringkas di panel Review & detail metadata lengkap di Tab Ringkasan.
    */
   renderGameMetadata(source, meta, moveCount) {
-    const ecoOpening = formatEcoOpening(meta?.eco, meta?.opening);
+    const ecoOpening = formatEcoOpening(meta?.eco, meta?.opening, moveCount > 0);
 
     if (ecoOpening) {
       this.openingChipEl.textContent = ecoOpening;
@@ -223,7 +223,7 @@ export class MoveListView {
       this.reviewCompactEl.classList.add('hidden');
       this.feedbackEl.classList.add('hidden');
       this.breakdownEl.innerHTML =
-        '<div class="summary-empty">Jalankan <strong>Analisis Penuh</strong> untuk melihat breakdown Best, Excellent, Good, Inaccuracy, Mistake, dan Blunder.</div>';
+        '<div class="summary-empty">Jalankan <strong>Analisis Penuh</strong> untuk melihat breakdown Brilliant, Great, Best, Excellent, Good, Inaccuracy, Mistake, dan Blunder.</div>';
       return;
     }
 
@@ -233,7 +233,16 @@ export class MoveListView {
     this.accBlackEl.textContent = `${summary.blackAccuracy.toFixed(1)}%`;
 
     // Breakdown lengkap ditempatkan di Tab Ringkasan agar layar utama tetap 100vh bersih
-    const order = ['best', 'excellent', 'good', 'inaccuracy', 'mistake', 'blunder'];
+    const order = [
+      'brilliant',
+      'great',
+      'best',
+      'excellent',
+      'good',
+      'inaccuracy',
+      'mistake',
+      'blunder',
+    ];
     this.breakdownEl.innerHTML = `
       <div class="breakdown-header">
         <span>Putih</span>
@@ -243,14 +252,14 @@ export class MoveListView {
       ${order
         .map((key) => {
           const meta = MOVE_CLASSIFICATIONS[key];
-          const wCount = summary.counts.w[key];
-          const bCount = summary.counts.b[key];
+          const wCount = summary.counts.w[key] || 0;
+          const bCount = summary.counts.b[key] || 0;
           return `
             <div class="breakdown-row">
               <span class="bd-val mono">${wCount}</span>
               <span class="bd-label">
                 <span class="bd-dot" style="background:${meta.color}"></span>
-                ${meta.label}
+                ${meta.label} <span class="bd-sym" style="color:${meta.color}">${meta.symbol}</span>
               </span>
               <span class="bd-val mono">${bCount}</span>
             </div>

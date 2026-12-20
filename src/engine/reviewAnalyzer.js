@@ -1,29 +1,65 @@
 import { Chess } from 'chess.js';
 
 /**
- * Metadata klasifikasi langkah untuk UI badge & breakdown.
+ * Nilai material bidak untuk deteksi pengorbanan perwira (Brilliant Move).
+ */
+const PIECE_VALUE = {
+  p: 1,
+  n: 3,
+  b: 3,
+  r: 5,
+  q: 9,
+  k: 0,
+};
+
+/**
+ * Metadata klasifikasi langkah untuk UI badge, papan, & tab Ringkasan.
  */
 export const MOVE_CLASSIFICATIONS = {
+  brilliant: {
+    key: 'brilliant',
+    label: 'Brilliant',
+    symbol: '!!',
+    color: '#22d3ee',
+    bg: 'rgba(34, 211, 238, 0.2)',
+    badgeBg: '#06b6d4',
+    badgeText: '#042f2e',
+  },
+  great: {
+    key: 'great',
+    label: 'Great',
+    symbol: '!',
+    color: '#60a5fa',
+    bg: 'rgba(96, 165, 250, 0.18)',
+    badgeBg: '#3b82f6',
+    badgeText: '#eff6ff',
+  },
   best: {
     key: 'best',
     label: 'Best',
     symbol: '★',
     color: '#10b981',
     bg: 'rgba(16, 185, 129, 0.16)',
+    badgeBg: '#10b981',
+    badgeText: '#022c22',
   },
   excellent: {
     key: 'excellent',
     label: 'Excellent',
-    symbol: '!',
+    symbol: '✓',
     color: '#34d399',
     bg: 'rgba(52, 211, 153, 0.14)',
+    badgeBg: '#059669',
+    badgeText: '#ecfdf5',
   },
   good: {
     key: 'good',
     label: 'Good',
-    symbol: '✓',
+    symbol: '•',
     color: '#38bdf8',
     bg: 'rgba(56, 189, 248, 0.14)',
+    badgeBg: '#0284c7',
+    badgeText: '#f0f9ff',
   },
   inaccuracy: {
     key: 'inaccuracy',
@@ -31,6 +67,8 @@ export const MOVE_CLASSIFICATIONS = {
     symbol: '?!',
     color: '#facc15',
     bg: 'rgba(250, 204, 21, 0.16)',
+    badgeBg: '#eab308',
+    badgeText: '#1c1917',
   },
   mistake: {
     key: 'mistake',
@@ -38,6 +76,8 @@ export const MOVE_CLASSIFICATIONS = {
     symbol: '?',
     color: '#fb923c',
     bg: 'rgba(251, 146, 60, 0.18)',
+    badgeBg: '#f97316',
+    badgeText: '#fff7ed',
   },
   blunder: {
     key: 'blunder',
@@ -45,6 +85,8 @@ export const MOVE_CLASSIFICATIONS = {
     symbol: '??',
     color: '#f87171',
     bg: 'rgba(248, 113, 113, 0.2)',
+    badgeBg: '#ef4444',
+    badgeText: '#fef2f2',
   },
 };
 
@@ -70,10 +112,21 @@ export function scoreToWhiteWinPercent(score) {
 }
 
 /**
- * Format skor White POV ke teks ringkas (+1.4, -0.8, 0.0, M3, -M2).
- *
- * @param {{ type: 'cp' | 'mate', value: number } | null} score
- * @returns {string}
+ * Konversi skor White POV menjadi nilai satuan pion dari perspektif pemain (`color`: 'w'|'b').
+ * Mate positif = +100, mate negatif = -100.
+ */
+export function scoreToPlayerPawns(score, color) {
+  if (!score) return 0;
+  const sign = color === 'w' ? 1 : -1;
+  if (score.type === 'mate') {
+    if (score.value === 0) return 0;
+    return score.value * sign > 0 ? 100 : -100;
+  }
+  return (score.value * sign) / 100;
+}
+
+/**
+ * Format skor White POV ke teks ringkas (+1.4, -0.8, 0.0, +M3, -M2).
  */
 export function formatScore(score) {
   if (!score) return '0.0';
@@ -88,7 +141,7 @@ export function formatScore(score) {
 }
 
 /**
- * Format skor untuk Eval Bar (tanpa tanda minus di M3 karena sisi atas/bawah sudah jelas).
+ * Format skor untuk Eval Bar.
  */
 export function formatEvalBarLabel(score) {
   if (!score) return '0.0';
@@ -104,11 +157,6 @@ export function formatEvalBarLabel(score) {
 
 /**
  * Ubah daftar langkah UCI (pv) menjadi notasi SAN yang mudah dibaca manusia.
- *
- * @param {string} fen
- * @param {string[]} uciMoves
- * @param {number} [maxPlies=8]
- * @returns {{ text: string, firstSan: string | null }}
  */
 export function uciLineToSan(fen, uciMoves, maxPlies = 8) {
   if (!fen || !Array.isArray(uciMoves) || uciMoves.length === 0) {
@@ -159,10 +207,109 @@ export function uciLineToSan(fen, uciMoves, maxPlies = 8) {
 }
 
 /**
- * Klasifikasikan satu langkah berdasarkan perubahan Win% dari sudut pandang pemain
- * yang melakukan langkah tersebut.
+ * Deteksi pengorbanan perwira (Kuda, Gajah, Benteng, atau Menteri) pada posisi sesudah langkah.
+ *
+ * Perwira milik pemain (`n`, `b`, `r`, `q`) dianggap terkorbankan jika:
+ * - Lawan bisa memakannya secara legal di langkah berikutnya, DAN
+ * - Perwira tersebut tidak dijaga (pemain tidak bisa langsung membalas makan di kotak itu), ATAU
+ *   diserang oleh bidak lawan bernilai lebih kecil (misal pion/kuda menyerang benteng/menteri),
+ * - Serta nilai perwira yang dikorbankan lebih besar daripada bidak lawan yang barusan dimakan
+ *   (agar pertukaran setara seperti Qxd5 tidak salah dianggap pengorbanan).
+ *
+ * @param {string} fenAfter - FEN sesudah langkah pemain (giliran lawan)
+ * @param {object} move - Verbose move dari chess.js (`color`, `to`, `piece`, `captured`)
+ * @returns {boolean}
  */
-export function classifyMove({ winBefore, winAfter, playedUci, bestUci }) {
+export function detectPieceSacrifice(fenAfter, move) {
+  if (!fenAfter || !move) return false;
+
+  let chessAfter;
+  try {
+    chessAfter = new Chess(fenAfter);
+  } catch {
+    return false;
+  }
+
+  if (chessAfter.isGameOver()) return false;
+
+  const playerColor = move.color;
+  const capturedByPlayerVal = move.captured ? PIECE_VALUE[move.captured] || 0 : 0;
+
+  // Daftar seluruh langkah legal lawan yang memakan perwira mayor/minor milik pemain
+  const opponentMoves = chessAfter.moves({ verbose: true });
+  const pieceCaptures = opponentMoves.filter((oppMv) => {
+    if (!oppMv.captured) return false;
+    const victimPiece = chessAfter.get(oppMv.to);
+    if (!victimPiece || victimPiece.color !== playerColor) return false;
+    // Hanya perwira: Kuda (n), Gajah (b), Benteng (r), Menteri (q)
+    return ['n', 'b', 'r', 'q'].includes(victimPiece.type);
+  });
+
+  if (pieceCaptures.length === 0) return false;
+
+  // Kelompokkan ancaman berdasarkan petak perwira pemain yang terancam
+  const threatsBySquare = new Map();
+  for (const cap of pieceCaptures) {
+    if (!threatsBySquare.has(cap.to)) {
+      threatsBySquare.set(cap.to, []);
+    }
+    threatsBySquare.get(cap.to).push(cap);
+  }
+
+  for (const [sq, attackers] of threatsBySquare.entries()) {
+    const victim = chessAfter.get(sq);
+    if (!victim) continue;
+    const victimVal = PIECE_VALUE[victim.type] || 0;
+
+    // Guard anti-trade: kalau pemain barusan makan bidak bernilai >= perwira yang terancam,
+    // itu sekadar pertukaran atau menang materi langsung, bukan pengorbanan.
+    if (victimVal <= capturedByPlayerVal) continue;
+
+    // Urutkan penyerang lawan dari nilai terkecil (misal pion dulu)
+    attackers.sort((a, b) => (PIECE_VALUE[a.piece] || 0) - (PIECE_VALUE[b.piece] || 0));
+    const cheapestCapture = attackers[0];
+    const attackerVal = PIECE_VALUE[cheapestCapture.piece] || 0;
+
+    // Kondisi 1: Diserang oleh bidak lawan bernilai lebih kecil (misal Benteng/Menteri diserang pion/kuda)
+    if (attackerVal < victimVal && victimVal - attackerVal >= 2) {
+      return true;
+    }
+
+    // Kondisi 2: Tidak dijaga (hanging) — uji jika lawan memakan, apakah pemain bisa langsung balas makan?
+    const testSim = new Chess(fenAfter);
+    const appliedCap = testSim.move({
+      from: cheapestCapture.from,
+      to: cheapestCapture.to,
+      promotion: cheapestCapture.promotion || undefined,
+    });
+    if (!appliedCap) continue;
+
+    const recaptures = testSim.moves({ verbose: true }).filter((m) => m.to === sq);
+    if (recaptures.length === 0) {
+      // Benar-benar hanging / tidak dijaga (baik perwira yg baru digerakkan maupun yg dibiarkan hanging demi taktik!)
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Klasifikasikan satu langkah lengkap dengan dukungan Brilliant (`!!`) dan Great (`!`).
+ */
+export function classifyMove({
+  winBefore,
+  winAfter,
+  playedUci,
+  bestUci,
+  evalBeforePawns = 0,
+  evalAfterPawns = 0,
+  legalMovesCount = 2,
+  isSacrifice = false,
+  wasInCheck = false,
+  prevOpponentWinLoss = 0,
+  foundNewForcedMate = false,
+}) {
   const winLoss = Math.max(0, winBefore - winAfter);
   const isEngineBest = Boolean(playedUci && bestUci && playedUci === bestUci);
 
@@ -171,7 +318,38 @@ export function classifyMove({ winBefore, winAfter, playedUci, bestUci }) {
   const accuracy = Math.max(0, Math.min(100, rawAcc));
 
   let classification;
-  if (isEngineBest || winLoss <= 0.5) {
+
+  // 1. BRILLIANT (!!):
+  //    - Langkah terbaik (winLoss < 2% atau cocok dengan bestMove)
+  //    - Terdeteksi pengorbanan perwira (piece sacrifice)
+  //    - Sebelum langkah belum unggul telak (eval < +3.5) & sesudah tetap seimbang/unggul (eval >= -0.5)
+  //    - Bukan langkah paksa (jumlah langkah legal > 1)
+  const qualifiesBrilliant =
+    (isEngineBest || winLoss < 2.0) &&
+    isSacrifice &&
+    evalBeforePawns < 3.5 &&
+    evalAfterPawns >= -0.5 &&
+    legalMovesCount > 1;
+
+  // 2. GREAT MOVE (!):
+  //    - Langkah terbaik yang menemukan momen kritis (bukan langkah paksa):
+  //      menemukan skakmat baru, menghukum blunder lawan secara akurat, atau bertahan kritis dari skak
+  const isTopAccuracy = isEngineBest || winLoss <= 0.5;
+  const qualifiesGreat =
+    !qualifiesBrilliant &&
+    isTopAccuracy &&
+    legalMovesCount > 1 &&
+    evalBeforePawns < 4.5 &&
+    evalAfterPawns >= -0.3 &&
+    (foundNewForcedMate ||
+      (prevOpponentWinLoss >= 12.0 && evalAfterPawns >= 1.0) ||
+      (wasInCheck && winBefore >= 25 && winBefore <= 68 && winLoss <= 0.4));
+
+  if (qualifiesBrilliant) {
+    classification = MOVE_CLASSIFICATIONS.brilliant;
+  } else if (qualifiesGreat) {
+    classification = MOVE_CLASSIFICATIONS.great;
+  } else if (isEngineBest || winLoss <= 0.5) {
     classification = MOVE_CLASSIFICATIONS.best;
   } else if (winLoss <= 2.5) {
     classification = MOVE_CLASSIFICATIONS.excellent;
@@ -200,30 +378,21 @@ function getTerminalScore(fen) {
   const chess = new Chess(fen);
   if (!chess.isGameOver()) return null;
   if (chess.isCheckmate()) {
-    // Sisi yang sedang giliran jalan terkena skakmat
     return chess.turn() === 'w'
-      ? { type: 'mate', value: -0.001 } // Hitam menang (skakmat)
-      : { type: 'mate', value: 0.001 }; // Putih menang (skakmat)
+      ? { type: 'mate', value: -0.001 }
+      : { type: 'mate', value: 0.001 };
   }
   return { type: 'cp', value: 0 };
 }
 
 /**
  * Jalankan Full Game Review secara berurutan pada seluruh langkah pertandingan.
- *
- * @param {object} params
- * @param {import('./stockfishEngine.js').StockfishEngine} params.engine
- * @param {string} params.startFen
- * @param {Array<object>} params.moves - Array verbose moves dari chess.js
- * @param {number} [params.depth=14]
- * @param {(progress: { current: number, total: number, percent: number }) => void} [params.onProgress]
- * @param {() => boolean} [params.isCancelled]
  */
 export async function runFullGameReview({
   engine,
   startFen,
   moves,
-  depth = 14,
+  depth = 12,
   onProgress,
   isCancelled,
 }) {
@@ -231,10 +400,15 @@ export async function runFullGameReview({
     throw new Error('Tidak ada langkah untuk dianalisis.');
   }
 
-  // Bangun daftar seluruh FEN (ply 0 = posisi awal, ply i = posisi setelah langkah ke-i)
+  // Bangun daftar seluruh FEN & info posisi sebelum setiap langkah
   const fens = [startFen];
+  const legalCountsBefore = [];
+  const inCheckBefore = [];
   const replay = new Chess(startFen);
+
   for (const mv of moves) {
+    legalCountsBefore.push(replay.moves().length);
+    inCheckBefore.push(replay.isCheck());
     replay.move({ from: mv.from, to: mv.to, promotion: mv.promotion });
     fens.push(replay.fen());
   }
@@ -278,12 +452,19 @@ export async function runFullGameReview({
     }
   }
 
-  // Hitung klasifikasi & akurasi setiap langkah
   const moveReviews = [];
-  const counts = {
-    w: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
-    b: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
-  };
+  const makeEmptyCounts = () => ({
+    brilliant: 0,
+    great: 0,
+    best: 0,
+    excellent: 0,
+    good: 0,
+    inaccuracy: 0,
+    mistake: 0,
+    blunder: 0,
+  });
+
+  const counts = { w: makeEmptyCounts(), b: makeEmptyCounts() };
   const accSum = { w: 0, b: 0 };
   const accCount = { w: 0, b: 0 };
 
@@ -291,22 +472,49 @@ export async function runFullGameReview({
     const mv = moves[i];
     const beforeEval = evals[i];
     const afterEval = evals[i + 1];
-    const color = mv.color; // 'w' atau 'b'
+    const color = mv.color;
 
     const winBefore = color === 'w' ? beforeEval.whiteWinPct : 100 - beforeEval.whiteWinPct;
     const winAfter = color === 'w' ? afterEval.whiteWinPct : 100 - afterEval.whiteWinPct;
 
+    const evalBeforePawns = scoreToPlayerPawns(beforeEval.score, color);
+    const evalAfterPawns = scoreToPlayerPawns(afterEval.score, color);
+
     const playedUci = `${mv.from}${mv.to}${mv.promotion || ''}`;
     const bestUci = beforeEval.bestMove;
+
+    const legalMovesCount = legalCountsBefore[i] || 1;
+    const wasInCheck = Boolean(inCheckBefore[i]);
+    const prevOpponentWinLoss = i > 0 ? moveReviews[i - 1].winLoss : 0;
+
+    const foundNewForcedMate =
+      afterEval.score?.type === 'mate' &&
+      evalAfterPawns > 0 &&
+      !(beforeEval.score?.type === 'mate' && evalBeforePawns > 0);
+
+    // Hanya jalankan deteksi pengorbanan bila kandidat kuat Brilliant agar super efisien
+    const isCandidateBrilliant =
+      legalMovesCount > 1 &&
+      evalBeforePawns < 3.5 &&
+      evalAfterPawns >= -0.5 &&
+      (playedUci === bestUci || Math.max(0, winBefore - winAfter) < 2.0);
+
+    const isSacrifice = isCandidateBrilliant ? detectPieceSacrifice(fens[i + 1], mv) : false;
 
     const { classification, winLoss, accuracy, isEngineBest } = classifyMove({
       winBefore,
       winAfter,
       playedUci,
       bestUci,
+      evalBeforePawns,
+      evalAfterPawns,
+      legalMovesCount,
+      isSacrifice,
+      wasInCheck,
+      prevOpponentWinLoss,
+      foundNewForcedMate,
     });
 
-    // Ubah bestUci ke SAN agar mudah dibaca user pada feedback langkah
     let bestSan = null;
     if (bestUci) {
       const converted = uciLineToSan(fens[i], [bestUci], 1);
@@ -320,6 +528,8 @@ export async function runFullGameReview({
     moveReviews.push({
       ply: i + 1,
       color,
+      from: mv.from,
+      to: mv.to,
       san: mv.san,
       playedUci,
       bestUci,
@@ -330,6 +540,7 @@ export async function runFullGameReview({
       winLoss,
       accuracy,
       isEngineBest,
+      isSacrifice,
       evalAfter: afterEval.score,
       whiteWinAfter: afterEval.whiteWinPct,
     });

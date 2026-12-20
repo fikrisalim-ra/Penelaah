@@ -4,8 +4,7 @@ import '@lichess-org/chessground/assets/chessground.brown.css';
 import '@lichess-org/chessground/assets/chessground.cburnett.css';
 
 /**
- * Hitung peta langkah legal (`Map<orig, dest[]>`) dari instance `chess.js`
- * untuk kebutuhan drag-and-drop & click-to-move pada Chessground.
+ * Hitung peta langkah legal (`Map<orig, dest[]>`) dari instance `chess.js`.
  */
 function computeLegalDests(chess) {
   const dests = new Map();
@@ -23,13 +22,11 @@ function computeLegalDests(chess) {
 }
 
 /**
- * Controller wrapper untuk papan interaktif `@lichess-org/chessground`.
+ * Controller wrapper untuk papan interaktif `@lichess-org/chessground`
+ * lengkap dengan overlay ikon badge klasifikasi langkah (!!, !, ★, ??, dll)
+ * pada pojok kanan atas petak tujuan.
  */
 export class BoardController {
-  /**
-   * @param {HTMLElement} mountEl
-   * @param {{ onUserMove: (from: string, to: string, promotion?: string) => void }} callbacks
-   */
   constructor(mountEl, { onUserMove }) {
     this.mountEl = mountEl;
     this.onUserMove = onUserMove;
@@ -37,6 +34,7 @@ export class BoardController {
     this.pendingPromo = null;
 
     this.promoOverlay = document.getElementById('promo-overlay');
+    this.badgeLayer = document.getElementById('board-badge-layer');
     this._bindPromoDialog();
 
     this.cg = Chessground(mountEl, {
@@ -73,6 +71,7 @@ export class BoardController {
     this._currentChess = null;
     this._bestArrowShape = null;
     this._hoverArrowShape = null;
+    this._activeBadge = null; // { square: string, classification: object }
   }
 
   _bindPromoDialog() {
@@ -103,7 +102,6 @@ export class BoardController {
   _handleMoveAttempt(orig, dest) {
     if (!this._currentChess) return;
 
-    // Cek apakah langkah ini adalah promosi pion
     const piece = this._currentChess.get(orig);
     const isPromotion =
       piece &&
@@ -119,12 +117,6 @@ export class BoardController {
     this.onUserMove(orig, dest);
   }
 
-  /**
-   * Sinkronkan papan Chessground dengan posisi instance `chess.js`.
-   *
-   * @param {import('chess.js').Chess} chess
-   * @param {[string, string] | undefined} lastMove
-   */
   setPosition(chess, lastMove) {
     this._currentChess = chess;
     const turnColor = chess.turn() === 'w' ? 'white' : 'black';
@@ -143,9 +135,54 @@ export class BoardController {
   }
 
   /**
-   * Gambar panah otomatis untuk rekomendasi langkah terbaik (#1) dari Stockfish.
-   * @param {string | null} uciMove - Misal "e2e4"
+   * Tampilkan badge klasifikasi (!!, !, ★, ??, dll.) di pojok kanan atas petak tujuan.
+   * @param {string | null} square - Petak tujuan, misal "b8"
+   * @param {object | null} classification - Objek dari MOVE_CLASSIFICATIONS
    */
+  setMoveBadge(square, classification) {
+    if (!square || !classification) {
+      this._activeBadge = null;
+    } else {
+      this._activeBadge = { square, classification };
+    }
+    this._renderMoveBadge();
+  }
+
+  _renderMoveBadge() {
+    if (!this.badgeLayer) return;
+
+    if (!this._activeBadge) {
+      this.badgeLayer.innerHTML = '';
+      return;
+    }
+
+    const { square, classification } = this._activeBadge;
+    if (!/^[a-h][1-8]$/.test(square)) {
+      this.badgeLayer.innerHTML = '';
+      return;
+    }
+
+    const file = square.charCodeAt(0) - 97; // 0..7
+    const rank = parseInt(square[1], 10) - 1; // 0..7
+
+    const col = this.orientation === 'white' ? file : 7 - file;
+    const row = this.orientation === 'white' ? 7 - rank : rank;
+
+    // Posisikan di pojok kanan-atas petak tujuan (dijaga agar tidak terpotong di tepi papan)
+    const leftPct = ((col + 1) / 8) * 100;
+    const topPct = (row / 8) * 100;
+    const tx = col === 7 ? '-92%' : '-68%';
+    const ty = row === 0 ? '8%' : '-22%';
+
+    this.badgeLayer.innerHTML = `
+      <span
+        class="square-move-badge sq-badge-${classification.key}"
+        style="left:${leftPct}%;top:${topPct}%;transform:translate(${tx},${ty});background:${classification.badgeBg};color:${classification.badgeText}"
+        title="${classification.label}"
+      >${classification.symbol}</span>
+    `;
+  }
+
   setBestMoveArrow(uciMove) {
     if (uciMove && uciMove.length >= 4) {
       this._bestArrowShape = {
@@ -159,10 +196,6 @@ export class BoardController {
     this._renderArrows();
   }
 
-  /**
-   * Preview panah tambahan saat user hover baris PV #2 / #3.
-   * @param {string | null} uciMove
-   */
   setPreviewArrow(uciMove) {
     if (uciMove && uciMove.length >= 4) {
       this._hoverArrowShape = {
@@ -199,12 +232,14 @@ export class BoardController {
   flip() {
     this.orientation = this.orientation === 'white' ? 'black' : 'white';
     this.cg.set({ orientation: this.orientation });
+    this._renderMoveBadge();
     return this.orientation;
   }
 
   setOrientation(orientation) {
     this.orientation = orientation === 'black' ? 'black' : 'white';
     this.cg.set({ orientation: this.orientation });
+    this._renderMoveBadge();
   }
 
   redraw() {

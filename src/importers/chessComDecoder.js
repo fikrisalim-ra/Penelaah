@@ -106,18 +106,39 @@ export function replayChessComMoves(moveList, initialFen) {
 }
 
 /**
+ * Bersihkan nilai teks ECO/Opening dari potensi "undefined", "null", atau "?".
+ */
+export function sanitizeMetaText(val) {
+  if (val == null) return '';
+  const str = String(val).trim();
+  if (!str) return '';
+  const lower = str.toLowerCase();
+  if (lower === 'undefined' || lower === 'null' || lower === 'nan' || str === '?') {
+    return '';
+  }
+  return str;
+}
+
+/**
  * Bersihkan slug ECOUrl Chess.com menjadi nama pembukaan yang rapi.
  * Contoh: ".../openings/Scandinavian-Defense-Mieses-Kotrc-Variation-3...Qa5"
  *       -> "Scandinavian Defense Mieses Kotrc Variation"
  */
 export function cleanEcoUrlToOpening(ecoUrl) {
-  if (!ecoUrl || typeof ecoUrl !== 'string') return '';
-  const slug = ecoUrl.split('/').filter(Boolean).pop() || '';
-  if (!slug) return '';
-  const decoded = decodeURIComponent(slug);
+  const safeUrl = sanitizeMetaText(ecoUrl);
+  if (!safeUrl) return '';
+  const slug = safeUrl.split('/').filter(Boolean).pop() || '';
+  if (!slug || slug.toLowerCase() === 'undefined') return '';
+  let decoded = slug;
+  try {
+    decoded = decodeURIComponent(slug);
+  } catch {
+    decoded = slug;
+  }
   // Potong bagian urutan langkah di belakang slug (misal "-2.exd5-Qxd5" atau "-3...Qa5")
   const withoutMoves = decoded.replace(/-\d+\.{1,3}.*$/, '');
-  return withoutMoves.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  const cleaned = withoutMoves.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  return sanitizeMetaText(cleaned);
 }
 
 /**
@@ -251,10 +272,10 @@ export function parseChessComPayload(payload, gameId) {
     result = '1/2-1/2';
   }
 
-  const eco = pgnHeaders.ECO || game.eco || '';
+  const eco = sanitizeMetaText(pgnHeaders.ECO || game.eco);
   const opening =
-    pgnHeaders.Opening ||
-    game.openingName ||
+    sanitizeMetaText(pgnHeaders.Opening) ||
+    sanitizeMetaText(game.openingName) ||
     cleanEcoUrlToOpening(pgnHeaders.ECOUrl || game.ecoUrl || '');
 
   const startFen =

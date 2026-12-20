@@ -58,6 +58,13 @@
             <span class="status-dot"></span>
             <span id="engine-status-text">Memuat...</span>
           </span>
+          <button
+            type="button"
+            id="btn-open-info"
+            class="btn-info-icon"
+            title="Panduan, legenda klasifikasi langkah, & shortcut keyboard"
+            aria-label="Buka panduan Penelaah"
+          >?</button>
         </div>
       </header>
 
@@ -93,6 +100,8 @@
 
               <div class="board-frame">
                 <div id="chessboard" class="chessboard-mount"></div>
+                <!-- Overlay Badge Klasifikasi pada Pojok Kanan Atas Petak Tujuan -->
+                <div id="board-badge-layer" class="board-badge-layer" aria-hidden="true"></div>
                 <!-- Promotion Picker Overlay -->
                 <div id="promo-overlay" class="promo-overlay hidden" role="dialog" aria-label="Pilih bidak promosi">
                   <div class="promo-dialog">
@@ -148,7 +157,7 @@
 
         <!-- Right Panel: Fixed Height = Board Column Height, No Outer Page Scroll -->
         <aside class="analysis-column">
-          <!-- 1. Compact Live Engine Analysis (MultiPV = 3) -->
+          <!-- 1. Fixed-Height Live Engine Analysis (MultiPV = 3, Zero Jitter) -->
           <section class="card engine-card">
             <div class="card-header">
               <div class="card-title-group">
@@ -168,7 +177,7 @@
             </div>
           </section>
 
-          <!-- 2. Compact Review + Eval Graph + Accuracy -->
+          <!-- 2. Compact Review + Auto-Analisis + Eval Graph + Accuracy -->
           <section class="card review-card">
             <div class="card-header">
               <div class="card-title-group">
@@ -176,13 +185,17 @@
                 <span id="opening-chip" class="opening-chip hidden" title="Kode ECO & Nama Pembukaan"></span>
               </div>
               <div class="review-controls">
+                <label class="auto-review-toggle" title="Otomatis menjalankan analisis penuh saat game selesai dimuat">
+                  <input type="checkbox" id="toggle-auto-review" checked />
+                  <span>Auto</span>
+                </label>
                 <select id="review-depth-select" class="select-compact" title="Kedalaman analisis penuh">
-                  <option value="12">D12</option>
-                  <option value="14" selected>D14</option>
+                  <option value="12" selected>D12</option>
+                  <option value="14">D14</option>
                   <option value="16">D16</option>
                 </select>
                 <button type="button" id="btn-full-review" class="btn btn-accent">
-                  Analisis Penuh
+                  Analisis
                 </button>
                 <button type="button" id="btn-cancel-review" class="btn btn-danger hidden">
                   Batal
@@ -273,7 +286,7 @@
                 <div class="summary-section">
                   <h3 class="summary-heading">Klasifikasi Langkah</h3>
                   <div id="class-breakdown" class="class-breakdown">
-                    <div class="summary-empty">Jalankan <strong>Analisis Penuh</strong> untuk melihat breakdown Best, Excellent, Good, Inaccuracy, Mistake, dan Blunder.</div>
+                    <div class="summary-empty">Jalankan <strong>Analisis</strong> untuk melihat breakdown Brilliant, Great, Best, Excellent, Good, Inaccuracy, Mistake, dan Blunder.</div>
                   </div>
                 </div>
               </div>
@@ -329,10 +342,106 @@
             />
             <button type="submit" id="btn-search-username" class="btn btn-primary btn-sm">Cari</button>
           </form>
+
+          <!-- Riwayat Username (localStorage) -->
+          <div id="username-history-wrap" class="username-history-wrap hidden">
+            <span class="history-label">Terakhir dicari:</span>
+            <div id="username-history-chips" class="username-history-chips"></div>
+          </div>
+
           <p id="username-status" class="username-status">
             Mengambil hingga 15 pertandingan catur standar terakhir langsung dari Chess.com Public API.
           </p>
           <div id="username-games-list" class="username-games-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Info / Panduan Penelaah (Gaya PE-Lab) -->
+    <div id="info-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="info-modal-title">
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <div class="brand-title-row">
+            <h3 id="info-modal-title">Panduan Penelaah</h3>
+            <span class="badge-pelab">PE-Lab</span>
+          </div>
+          <button type="button" id="btn-close-info" class="icon-btn" aria-label="Tutup panduan">✕</button>
+        </div>
+        <div class="modal-body info-modal-body">
+          <p class="modal-desc">
+            <strong>Penelaah</strong> berjalan 100% di browser kamu (client-side) menggunakan Stockfish 19 WASM tanpa server backend.
+          </p>
+
+          <div class="info-section">
+            <h4>1. Pilihan Depth & Auto-Analisis</h4>
+            <div class="info-depth-grid">
+              <div class="info-depth-box">
+                <strong class="mono">D12 · Cepat</strong>
+                <span>Default Auto-Analisis (~3–5 detik). Cocok untuk review cepat setelah tanding.</span>
+              </div>
+              <div class="info-depth-box">
+                <strong class="mono">D14 · Seimbang</strong>
+                <span>Akurasi taktik lebih tajam dengan waktu tunggu masih ringan.</span>
+              </div>
+              <div class="info-depth-box">
+                <strong class="mono">D16 · Mendalam</strong>
+                <span>Untuk membedah endgame atau kombinasi rumit secara detail.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="info-section">
+            <h4>2. Legenda Klasifikasi Langkah</h4>
+            <div class="legend-grid">
+              <div class="legend-item">
+                <span class="move-badge badge-brilliant">!!</span>
+                <div><strong>Brilliant</strong> — Pengorbanan perwira terbaik yang mempertahankan/memenangkan posisi.</div>
+              </div>
+              <div class="legend-item">
+                <span class="move-badge badge-great">!</span>
+                <div><strong>Great</strong> — Langkah krusial yang menemukan mate, menghukum blunder, atau bertahan kritis.</div>
+              </div>
+              <div class="legend-item">
+                <span class="move-badge badge-best">★</span>
+                <div><strong>Best</strong> — Langkah terbaik pilihan Stockfish (Win% drop ≤ 0.5%).</div>
+              </div>
+              <div class="legend-item">
+                <span class="move-badge badge-excellent">✓</span>
+                <div><strong>Excellent</strong> — Hampir setara langkah terbaik (Win% drop ≤ 2.5%).</div>
+              </div>
+              <div class="legend-item">
+                <span class="move-badge badge-good">•</span>
+                <div><strong>Good</strong> — Langkah solid dan masuk akal (Win% drop ≤ 5.5%).</div>
+              </div>
+              <div class="legend-item">
+                <span class="move-badge badge-inaccuracy">?!</span>
+                <div><strong>Inaccuracy</strong> — Kurang akurat, memberi sedikit peluang ke lawan (drop ≤ 11%).</div>
+              </div>
+              <div class="legend-item">
+                <span class="move-badge badge-mistake">?</span>
+                <div><strong>Mistake</strong> — Kesalahan cukup besar yang merugikan posisi (drop ≤ 20%).</div>
+              </div>
+              <div class="legend-item">
+                <span class="move-badge badge-blunder">??</span>
+                <div><strong>Blunder</strong> — Kesalahan fatal yang langsung menjatuhkan peluang menang (&gt; 20%).</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="info-section">
+            <h4>3. Shortcut Keyboard</h4>
+            <div class="info-shortcuts">
+              <span><kbd>←</kbd> Langkah sebelumnya</span>
+              <span><kbd>→</kbd> Langkah berikutnya</span>
+              <span><kbd>↑</kbd> / <kbd>Home</kbd> Posisi awal</span>
+              <span><kbd>↓</kbd> / <kbd>End</kbd> Langkah terakhir</span>
+              <span><kbd>F</kbd> Balik orientasi papan</span>
+              <span><kbd>Esc</kbd> Tutup modal</span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="btn-ok-info" class="btn btn-primary btn-sm">Mengerti</button>
         </div>
       </div>
     </div>

@@ -9,7 +9,9 @@ import {
 } from './importers/gameImporter.js';
 import {
   fetchRecentChessComGames,
+  getChessComUsernameHistory,
   getSavedChessComUsername,
+  removeChessComUsernameFromHistory,
 } from './importers/chessComUserApi.js';
 import { StockfishEngine } from './engine/stockfishEngine.js';
 import {
@@ -22,7 +24,9 @@ import { EvalBarController } from './ui/evalBar.js';
 import { MoveListView } from './ui/moveListView.js';
 import { SoundManager } from './ui/soundManager.js';
 
-// Contoh cepat untuk modal PGN / FEN
+const AUTO_REVIEW_STORAGE_KEY = 'penelaah_auto_review';
+
+// Contoh cepat untuk modal PGN / FEN (Morphy's Opera Game punya banyak pengorbanan!)
 const SAMPLE_OPERA_PGN = `[Event "A Night at the Opera"]
 [Site "Paris FRA"]
 [Date "1858.11.02"]
@@ -41,6 +45,23 @@ const SAMPLE_OPERA_PGN = `[Event "A Night at the Opera"]
 const SAMPLE_TACTIC_FEN =
   'r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 4 6';
 
+function loadAutoReviewPref() {
+  try {
+    const saved = localStorage.getItem(AUTO_REVIEW_STORAGE_KEY);
+    return saved === null ? true : saved === 'true';
+  } catch {
+    return true;
+  }
+}
+
+function saveAutoReviewPref(enabled) {
+  try {
+    localStorage.setItem(AUTO_REVIEW_STORAGE_KEY, String(Boolean(enabled)));
+  } catch {
+    // Abaikan bila localStorage tidak tersedia
+  }
+}
+
 // ==========================================
 // Application State
 // ==========================================
@@ -49,7 +70,7 @@ const state = {
   startFen: STANDARD_START_FEN,
   moves: [],
   fens: [STANDARD_START_FEN],
-  clocks: null, // Array<{ w: number|null, b: number|null }> per ply
+  clocks: null,
   currentPly: 0,
   meta: {
     white: { name: 'Putih', rating: '' },
@@ -66,8 +87,10 @@ const state = {
   exploreLastMove: null,
 
   liveEnabled: true,
+  autoReview: loadAutoReviewPref(),
+  pendingAutoReview: false,
   reviewing: false,
-  reviewCancelled: false,
+  reviewRunId: 0,
   reviewData: null,
   orientation: 'white',
   activeTab: 'notation',
@@ -84,6 +107,7 @@ const els = {
   btnImport: document.getElementById('btn-import'),
   btnOpenModal: document.getElementById('btn-open-modal'),
   btnOpenUsername: document.getElementById('btn-open-username'),
+  btnOpenInfo: document.getElementById('btn-open-info'),
 
   engineStatusPill: document.getElementById('engine-status-pill'),
   engineStatusText: document.getElementById('engine-status-text'),
@@ -118,6 +142,7 @@ const els = {
   playerBottomResult: document.getElementById('player-bottom-result'),
   playerBottomClock: document.getElementById('player-bottom-clock'),
 
+  toggleAutoReview: document.getElementById('toggle-auto-review'),
   reviewDepthSelect: document.getElementById('review-depth-select'),
   btnFullReview: document.getElementById('btn-full-review'),
   btnCancelReview: document.getElementById('btn-cancel-review'),
@@ -142,10 +167,16 @@ const els = {
   usernameModal: document.getElementById('username-modal'),
   usernameForm: document.getElementById('username-form'),
   usernameInput: document.getElementById('username-input'),
+  usernameHistoryWrap: document.getElementById('username-history-wrap'),
+  usernameHistoryChips: document.getElementById('username-history-chips'),
   btnCloseUsername: document.getElementById('btn-close-username'),
   btnSearchUsername: document.getElementById('btn-search-username'),
   usernameStatus: document.getElementById('username-status'),
   usernameGamesList: document.getElementById('username-games-list'),
+
+  infoModal: document.getElementById('info-modal'),
+  btnCloseInfo: document.getElementById('btn-close-info'),
+  btnOkInfo: document.getElementById('btn-ok-info'),
 
   toastContainer: document.getElementById('toast-container'),
 };
@@ -319,6 +350,17 @@ function updateNavButtons() {
   els.btnFullReview.disabled = state.reviewing || !engine.isReady || state.moves.length === 0;
 }
 
+function updateBoardClassificationBadge() {
+  if (!state.exploreChess && state.reviewData && state.currentPly > 0) {
+    const reviewItem = state.reviewData.moveReviews[state.currentPly - 1];
+    if (reviewItem?.to && reviewItem?.classification) {
+      board.setMoveBadge(reviewItem.to, reviewItem.classification);
+      return;
+    }
+  }
+  board.setMoveBadge(null, null);
+}
+
 function renderCurrentPosition() {
   const chess = getCurrentChess();
   let lastMove;
@@ -332,6 +374,7 @@ function renderCurrentPosition() {
 
   board.setPosition(chess, lastMove);
   board.clearArrows();
+  updateBoardClassificationBadge();
 
   if (!state.exploreChess) {
     moveListView.setActivePly(state.currentPly);
@@ -349,6 +392,7 @@ function renderCurrentPosition() {
 
 function renderPvLines(fen, depth, lines) {
   els.engineDepthBadge.textContent = `D${depth}`;
+  els.pvLines.classList.remove('is-stale');
 
   if (!lines || lines.length === 0) {
     els.pvLines.innerHTML = '<div class="pv-empty">Akhir permainan (tidak ada langkah legal).</div>';
@@ -361,7 +405,17 @@ function renderPvLines(fen, depth, lines) {
   board.setBestMoveArrow(topLine.pv?.[0] || null);
 
   const fragment = document.createDocumentFragment();
-  lines.slice(0, 3).forEach((line, idx) => {
+  for (let idx = 0; idx < 3; idx++) {
+    const line = lines[idx];
+    if (!line) {
+      // Baris placeholder agar tinggi panel MultiPV selalu 3 baris persis (anti-jitter)
+      const placeholder = document.createElement('div');
+      placeholder.className = 'pv-row pv-placeholder';
+      placeholder.innerHTML = '<span class="pv-score placeholder-score">—</span><span class="pv-moves"></span>';
+      fragment.appendChild(placeholder);
+      continue;
+    }
+
     const row = document.createElement('button');
     row.type = 'button';
     row.className = `pv-row ${idx === 0 ? 'pv-best' : ''}`;
@@ -399,7 +453,7 @@ function renderPvLines(fen, depth, lines) {
     });
 
     fragment.appendChild(row);
-  });
+  }
 
   els.pvLines.innerHTML = '';
   els.pvLines.appendChild(fragment);
@@ -415,8 +469,8 @@ function triggerLiveAnalysis() {
     engine.stop();
     board.clearArrows();
     els.engineDepthBadge.textContent = 'Jeda';
-    els.pvLines.innerHTML =
-      '<div class="pv-empty">Analisis live dimatikan.</div>';
+    els.pvLines.classList.remove('is-stale');
+    els.pvLines.innerHTML = '<div class="pv-empty">Analisis live dimatikan.</div>';
     return;
   }
 
@@ -432,6 +486,7 @@ function triggerLiveAnalysis() {
     engine.stop();
     board.clearArrows();
     els.engineDepthBadge.textContent = 'Selesai';
+    els.pvLines.classList.remove('is-stale');
 
     let statusMsg = 'Permainan berakhir (Remis).';
     if (chess.isCheckmate()) {
@@ -445,7 +500,10 @@ function triggerLiveAnalysis() {
     return;
   }
 
+  // Pertahankan 3 baris lama dengan opacity redup (is-stale) agar tinggi container 0% bergetar
   els.engineDepthBadge.textContent = '...';
+  els.pvLines.classList.add('is-stale');
+
   engine.analyzeLive(fen, {
     depth: 20,
     multiPv: 3,
@@ -471,7 +529,8 @@ function goToPly(ply, { playSound = false } = {}) {
   if (playSound && changed && clamped > 0) {
     const mv = state.moves[clamped - 1];
     const isGameOver = getCurrentChess().isGameOver();
-    sound.playForMove(mv, isGameOver);
+    const classificationKey = state.reviewData?.moveReviews?.[clamped - 1]?.classification?.key || null;
+    sound.playForMove(mv, { isGameOver, classificationKey });
   } else if (playSound && changed && clamped === 0) {
     sound.playMove();
   }
@@ -490,7 +549,7 @@ function handleBoardUserMove(from, to, promotion) {
       state.exploreChess = chess;
       state.exploreLastMove = [mv.from, mv.to];
       renderCurrentPosition();
-      sound.playForMove(mv, chess.isGameOver());
+      sound.playForMove(mv, { isGameOver: chess.isGameOver() });
       return;
     }
 
@@ -502,7 +561,7 @@ function handleBoardUserMove(from, to, promotion) {
     moveListView.renderMoves(state.moves, state.currentPly, null);
     renderPlayerBars();
     renderCurrentPosition();
-    sound.playForMove(mv, chess.isGameOver());
+    sound.playForMove(mv, { isGameOver: chess.isGameOver() });
     return;
   }
 
@@ -528,11 +587,12 @@ function handleBoardUserMove(from, to, promotion) {
   state.exploreChess = baseChess;
   state.exploreLastMove = [mv.from, mv.to];
   renderCurrentPosition();
-  sound.playForMove(mv, baseChess.isGameOver());
+  sound.playForMove(mv, { isGameOver: baseChess.isGameOver() });
 }
 
 function loadParsedGame(gameData, { orientation } = {}) {
-  if (state.reviewing) cancelFullReview();
+  // Batalkan analisis sebelumnya secara aman jika sedang berjalan
+  cancelFullReview({ silent: true });
 
   state.source = gameData.source;
   state.startFen = gameData.startFen;
@@ -543,6 +603,7 @@ function loadParsedGame(gameData, { orientation } = {}) {
   state.exploreLastMove = null;
   state.reviewData = null;
   state.currentPly = 0;
+  state.pendingAutoReview = false;
 
   if (orientation === 'white' || orientation === 'black') {
     state.orientation = orientation;
@@ -562,10 +623,23 @@ function loadParsedGame(gameData, { orientation } = {}) {
   const totalText =
     state.moves.length > 0 ? `${state.moves.length} ply dimuat` : 'Posisi FEN dimuat';
   showToast(`Berhasil memuat game dari ${gameData.source} (${totalText}).`, 'success');
+
+  // Auto-Analisis saat game selesai dimuat (default aktif di Depth 12)
+  if (state.autoReview && state.moves.length > 0) {
+    if (engine.isReady) {
+      setTimeout(() => {
+        if (state.autoReview && !state.reviewing && state.moves.length > 0) {
+          startFullReview({ isAuto: true });
+        }
+      }, 60);
+    } else {
+      state.pendingAutoReview = true;
+    }
+  }
 }
 
 function resetBoard() {
-  if (state.reviewing) cancelFullReview();
+  cancelFullReview({ silent: true });
   state.source = 'Board';
   state.startFen = STANDARD_START_FEN;
   state.moves = [];
@@ -575,6 +649,7 @@ function resetBoard() {
   state.exploreChess = null;
   state.exploreLastMove = null;
   state.reviewData = null;
+  state.pendingAutoReview = false;
   state.meta = {
     white: { name: 'Putih', rating: '' },
     black: { name: 'Hitam', rating: '' },
@@ -596,18 +671,25 @@ function resetBoard() {
 }
 
 // ==========================================
-// Full Game Review Flow
+// Full Game Review Flow (Safe Cancel with Run ID)
 // ==========================================
-async function startFullReview() {
-  if (state.reviewing || !engine.isReady) return;
+async function startFullReview({ isAuto = false } = {}) {
+  if (!engine.isReady) return;
   if (state.moves.length === 0) {
-    showToast('Belum ada langkah untuk dianalisis penuh.', 'error');
+    if (!isAuto) showToast('Belum ada langkah untuk dianalisis.', 'error');
     return;
   }
 
-  const depth = parseInt(els.reviewDepthSelect.value, 10) || 14;
+  // Jika ada review lama yang masih berjalan, batalkan dulu
+  if (state.reviewing) {
+    cancelFullReview({ silent: true });
+  }
+
+  const myRunId = ++state.reviewRunId;
+  const depth = parseInt(els.reviewDepthSelect.value, 10) || 12;
+
   state.reviewing = true;
-  state.reviewCancelled = false;
+  state.pendingAutoReview = false;
   state.exploreChess = null;
   state.exploreLastMove = null;
 
@@ -617,53 +699,81 @@ async function startFullReview() {
   els.reviewProgressWrap.classList.remove('hidden');
   els.reviewProgressBar.style.width = '0%';
   els.reviewProgressPct.textContent = '0%';
-  els.reviewProgressLabel.textContent = `Menyiapkan Depth ${depth}...`;
+  els.reviewProgressLabel.textContent = isAuto
+    ? `Auto-Analisis (D${depth})...`
+    : `Menyiapkan Depth ${depth}...`;
+
+  const snapshotStartFen = state.startFen;
+  const snapshotMoves = [...state.moves];
 
   try {
     const result = await runFullGameReview({
       engine,
-      startFen: state.startFen,
-      moves: state.moves,
+      startFen: snapshotStartFen,
+      moves: snapshotMoves,
       depth,
-      isCancelled: () => state.reviewCancelled,
+      isCancelled: () => myRunId !== state.reviewRunId,
       onProgress: ({ current, total, percent }) => {
+        if (myRunId !== state.reviewRunId) return;
         els.reviewProgressBar.style.width = `${percent}%`;
         els.reviewProgressPct.textContent = `${percent}%`;
-        els.reviewProgressLabel.textContent = `Menganalisis posisi ${current} / ${total} (D${depth})...`;
+        els.reviewProgressLabel.textContent = `Menganalisis ${current} / ${total} (D${depth})...`;
       },
     });
+
+    // Jika run ini sudah digantikan oleh game baru atau dibatalkan, abaikan hasilnya
+    if (myRunId !== state.reviewRunId) return;
 
     if (!result.cancelled) {
       state.reviewData = result;
       moveListView.renderReviewSummary(result, state.currentPly);
       moveListView.renderMoves(state.moves, state.currentPly, result);
       renderPlayerBars();
+      updateBoardClassificationBadge();
+
+      const brCount =
+        (result.summary.counts.w.brilliant || 0) + (result.summary.counts.b.brilliant || 0);
+      const brSuffix = brCount > 0 ? ` · ${brCount} Brilliant (!!)` : '';
       showToast(
-        `Analisis selesai! Putih ${result.summary.whiteAccuracy}% · Hitam ${result.summary.blackAccuracy}%`,
+        `Analisis selesai! Putih ${result.summary.whiteAccuracy}% · Hitam ${result.summary.blackAccuracy}%${brSuffix}`,
         'success'
       );
-    } else {
-      showToast('Analisis penuh dibatalkan.', 'info');
     }
   } catch (err) {
+    if (myRunId !== state.reviewRunId) return;
     console.error('[Penelaah] Full review error:', err);
-    showToast(`Gagal menjalankan analisis penuh: ${err.message}`, 'error');
+    showToast(`Gagal menjalankan analisis: ${err.message}`, 'error');
   } finally {
-    state.reviewing = false;
-    state.reviewCancelled = false;
+    if (myRunId === state.reviewRunId) {
+      state.reviewing = false;
+      els.btnFullReview.classList.remove('hidden');
+      els.btnCancelReview.classList.add('hidden');
+      els.reviewDepthSelect.disabled = false;
+      els.reviewProgressWrap.classList.add('hidden');
+      updateNavButtons();
+      renderCurrentPosition();
+    }
+  }
+}
+
+function cancelFullReview({ silent = false } = {}) {
+  const wasRunning = state.reviewing;
+  state.reviewRunId++;
+  state.reviewing = false;
+  state.pendingAutoReview = false;
+
+  if (wasRunning) {
+    engine.stop();
     els.btnFullReview.classList.remove('hidden');
     els.btnCancelReview.classList.add('hidden');
     els.reviewDepthSelect.disabled = false;
     els.reviewProgressWrap.classList.add('hidden');
     updateNavButtons();
-    renderCurrentPosition();
+    if (!silent) {
+      showToast('Analisis penuh dibatalkan.', 'info');
+      triggerLiveAnalysis();
+    }
   }
-}
-
-function cancelFullReview() {
-  if (!state.reviewing) return;
-  state.reviewCancelled = true;
-  engine.stop();
 }
 
 // ==========================================
@@ -713,9 +823,64 @@ function closePgnModal() {
   els.pgnModal.classList.add('hidden');
 }
 
-// Quick Import via Username Chess.com
+function openInfoModal() {
+  els.infoModal.classList.remove('hidden');
+}
+
+function closeInfoModal() {
+  els.infoModal.classList.add('hidden');
+}
+
+// Quick Import via Username Chess.com + History Chips
+function renderUsernameHistory() {
+  const history = getChessComUsernameHistory();
+  if (history.length === 0) {
+    els.usernameHistoryWrap.classList.add('hidden');
+    els.usernameHistoryChips.innerHTML = '';
+    return;
+  }
+
+  els.usernameHistoryWrap.classList.remove('hidden');
+  els.usernameHistoryChips.innerHTML = '';
+
+  const fragment = document.createDocumentFragment();
+  history.forEach((uname) => {
+    const chip = document.createElement('div');
+    chip.className = 'history-chip';
+
+    const nameBtn = document.createElement('button');
+    nameBtn.type = 'button';
+    nameBtn.className = 'history-chip-name';
+    nameBtn.textContent = uname;
+    nameBtn.title = `Cari game terbaru ${uname}`;
+    nameBtn.addEventListener('click', () => {
+      els.usernameInput.value = uname;
+      runUsernameSearch(uname);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'history-chip-del';
+    delBtn.textContent = '×';
+    delBtn.title = `Hapus ${uname} dari riwayat`;
+    delBtn.setAttribute('aria-label', `Hapus ${uname}`);
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeChessComUsernameFromHistory(uname);
+      renderUsernameHistory();
+    });
+
+    chip.appendChild(nameBtn);
+    chip.appendChild(delBtn);
+    fragment.appendChild(chip);
+  });
+
+  els.usernameHistoryChips.appendChild(fragment);
+}
+
 function openUsernameModal() {
   els.usernameModal.classList.remove('hidden');
+  renderUsernameHistory();
   const saved = getSavedChessComUsername();
   if (saved && !els.usernameInput.value.trim()) {
     els.usernameInput.value = saved;
@@ -769,9 +934,8 @@ function renderUsernameGames(username, games) {
   els.usernameStatus.textContent = `Menampilkan ${games.length} game terakhir milik ${username}. Klik salah satu untuk langsung dianalisis.`;
 }
 
-async function handleUsernameSearch(e) {
-  e.preventDefault();
-  const username = els.usernameInput.value.trim();
+async function runUsernameSearch(rawUsername) {
+  const username = (rawUsername || '').trim();
   if (!username) {
     showToast('Masukkan username Chess.com terlebih dahulu.', 'error');
     return;
@@ -784,6 +948,7 @@ async function handleUsernameSearch(e) {
 
   try {
     const { username: cleanUser, games } = await fetchRecentChessComGames(username, 15);
+    renderUsernameHistory();
     renderUsernameGames(cleanUser, games);
   } catch (err) {
     console.error('[Penelaah] Username fetch error:', err);
@@ -844,7 +1009,18 @@ function bindEvents() {
   els.usernameModal.addEventListener('click', (e) => {
     if (e.target === els.usernameModal) closeUsernameModal();
   });
-  els.usernameForm.addEventListener('submit', handleUsernameSearch);
+  els.usernameForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    runUsernameSearch(els.usernameInput.value);
+  });
+
+  // Modal Info (?)
+  els.btnOpenInfo.addEventListener('click', openInfoModal);
+  els.btnCloseInfo.addEventListener('click', closeInfoModal);
+  els.btnOkInfo.addEventListener('click', closeInfoModal);
+  els.infoModal.addEventListener('click', (e) => {
+    if (e.target === els.infoModal) closeInfoModal();
+  });
 
   // Board Controls
   els.btnFirst.addEventListener('click', () => goToPly(0, { playSound: true }));
@@ -897,16 +1073,22 @@ function bindEvents() {
     }
   });
 
-  // Live Engine Toggle & Full Review
+  // Live Engine Toggle & Auto-Review Toggle
   els.toggleLiveEngine.addEventListener('change', () => {
     state.liveEnabled = els.toggleLiveEngine.checked;
     triggerLiveAnalysis();
   });
 
-  els.btnFullReview.addEventListener('click', startFullReview);
-  els.btnCancelReview.addEventListener('click', cancelFullReview);
+  els.toggleAutoReview.checked = state.autoReview;
+  els.toggleAutoReview.addEventListener('change', () => {
+    state.autoReview = els.toggleAutoReview.checked;
+    saveAutoReviewPref(state.autoReview);
+  });
 
-  // Keyboard Navigation (dengan e.preventDefault() penuh agar halaman tidak ikut ter-scroll)
+  els.btnFullReview.addEventListener('click', () => startFullReview({ isAuto: false }));
+  els.btnCancelReview.addEventListener('click', () => cancelFullReview({ silent: false }));
+
+  // Keyboard Navigation
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (!els.pgnModal.classList.contains('hidden')) {
@@ -915,6 +1097,10 @@ function bindEvents() {
       }
       if (!els.usernameModal.classList.contains('hidden')) {
         closeUsernameModal();
+        return;
+      }
+      if (!els.infoModal.classList.contains('hidden')) {
+        closeInfoModal();
         return;
       }
     }
@@ -977,11 +1163,17 @@ async function boot() {
       ? `SharedArrayBuffer aktif · Multi-threaded (${info.threads} thread)`
       : 'Single-threaded fallback (SharedArrayBuffer belum aktif di sesi ini)';
     updateNavButtons();
-    triggerLiveAnalysis();
+
+    if (state.pendingAutoReview && state.autoReview && state.moves.length > 0) {
+      startFullReview({ isAuto: true });
+    } else {
+      triggerLiveAnalysis();
+    }
   } catch (err) {
     console.error('[Penelaah] Engine boot failed:', err);
     els.engineStatusPill.className = 'status-pill status-error';
     els.engineStatusText.textContent = 'Engine Error';
+    els.pvLines.classList.remove('is-stale');
     els.pvLines.innerHTML = `<div class="pv-empty">Gagal memuat Stockfish WASM: ${err.message}</div>`;
     showToast('Gagal memuat Stockfish WASM. Coba muat ulang halaman.', 'error');
   }
